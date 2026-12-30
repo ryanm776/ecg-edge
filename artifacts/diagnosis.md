@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win (last section), so item1 is unchanged and item 5 (the AF/flutter false-positive recheck) is next. No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win (last section), so item1 is unchanged and item 5 (the AF/flutter false-positive recheck) is next. Its design is approved ("Stage 2 item 5 design"). No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -24,6 +24,7 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 items 2 and 3: dropped before any run:** the patient-relative R-R feature isn't workable as specified, and robust scaling lost its motivation with item 1. Item 4 is next.
 - **Stage 2 item 4 design: global average pooling:** fixed and approved before any run.
 - **Stage 2 item 4 results:** GAP as a drop-in replacement doesn't win (INT8 OOF S PR-AUC 0.284 → 0.276; V PR-AUC 0.931 → 0.941, both within the spread), so Flatten stays. GAP's final models fail because of their BatchNorm running statistics. Item 5 is next.
+- **Stage 2 item 5 design: AF/flutter false-positive recheck:** a measurement on saved models, with no training. Approved before any code or run.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -1476,3 +1477,68 @@ No seeds, pooling variants or Dense sizes are added after seeing a result.
 - **Both exceed the sketch's 16,384 bytes on the host.** The Flatten model that carries forward may not fit the 16 KB arena. Measure `arena_used_bytes()` on the device during firmware work, and raise `kTensorArenaSize` if needed.
 
 **Next: item 5,** the AF/flutter normal-beat false-positive recheck, on item1.
+
+## Stage 2 item 5 design: AF/flutter false-positive recheck
+
+Written before any item 5 code or false-positive number. Status: approved on 2026-12-30, before any code or run. The planning read only the annotations: beats per rhythm and class.
+
+**Questions.**
+1. Does the carried model (item1) flag normal beats more often in AF or flutter than in sinus rhythm?
+2. If so, is it because of the R-R inputs? Stage 1, step 4 inferred that from the rhythm annotations. It was never tested.
+
+**This is a measurement, not an experiment.** It trains nothing and can't change the carried configuration, the threshold or item 6. It uses item1's saved models and predictions, seeds 42–46.
+
+**Change to the plan: select beats by annotated rhythm, not by record.** The plan names 222, 219 and 202 (DS2) and 203 (DS1). The rhythm annotations show that this list doesn't match the question:
+
+| Record | Split | N beats in AF | N beats in flutter | N beats in sinus rhythm | N beats in other rhythms |
+|---|---|---|---|---|---|
+| 203 | DS1 (OOF fold 0) | 2,052 | 473 | 0 | 4 |
+| 201 | DS1 (never held out) | 896 | 0 | 506 | 233 |
+| 202 | DS2 | 933 | 104 | 1,024 | 0 |
+| 219 | DS2 | 1,754 | 0 | 316 | 12 |
+| 222 | DS2 | 188 | 742 | 1,092 | 252 |
+| 210 (not in the plan) | DS2 | 2,403 | 0 | 0 | 20 |
+| 221 (not in the plan) | DS2 | 1,995 | 0 | 0 | 36 |
+
+(Annotation counts. A few beats at record edges aren't usable.)
+- 210 and 221 hold 4,398 of DS2's 8,119 normal beats in AF or flutter (54%), and the plan leaves them out.
+- 222 is mostly not in AF or flutter: 1,092 of its 2,274 N beats are in sinus rhythm. Stage 1 counted all of its false positives as AF/flutter.
+- So item 5 covers every AF and flutter beat in the OOF pool and DS2. The four planned records are still reported one by one.
+
+**Groups.** A beat's rhythm is the latest rhythm annotation at or before it. AF is `(AFIB`, flutter is `(AFL`, sinus is `(N`, and all others are reported together as "other". AF and flutter are never merged, because flutter can conduct regularly.
+
+**Measurement 1: false-positive rate by rhythm.**
+- The share of normal beats flagged abnormal (`abnormal_score` > threshold, INT8), per seed, record and rhythm. For each false positive, whether the model calls it S or V.
+- OOF uses the saved predictions. DS2 uses each seed's final model, its `rr_norm.json` and its pooled-OOF threshold. Each threshold is also paired with the seed's threshold for 0.90 OOF abnormal recall, so the answer doesn't rest on one operating point.
+- FN side: S and V recall in AF and flutter. Only 2 S beats in the OOF pool and 27 on DS2 are in AF, so S recall there is a count, not a rate.
+- **Excess, defined now:** the rate in AF (or flutter) is above the sinus rate by more than the larger of the two seed stds. On DS2 the comparison is within the record for 202, 219 and 222. 203, 210 and 221 have no sinus beats, so they are compared with the pooled sinus beats of the other records, which also mixes in patient differences.
+
+**Measurement 2: does the R-R input cause it?**
+- Rescore the same beats with regular timing: `pre_rr` and `post_rr` set to the beat's own `local_mean_rr`, and both ratios set to 1. The spectrogram stays the same. Normalization uses the model's own statistics.
+- Each held-out beat is rescored by the fold model that didn't train on its record.
+- **Reading, fixed now:** if at least half of a group's false positives disappear (mean over seeds), the R-R input is the main cause there. If fewer do, it isn't.
+- Controls: sinus normal beats that were not flagged (few should become flagged), and flagged S beats (many should be lost, since S detection relies on R-R).
+
+**Measurement 3: change since Stage 1 (record level only).** DS2 false positives of 222, 219 and 202, and OOF false positives of 203, for the Stage 1 runs, step 1b and item1 at seeds 42–44, from saved files. Several settings changed between them, so this shows the total change and not its cause.
+
+**What each result means.**
+
+| Result | What gets recorded |
+|---|---|
+| No excess | AF/flutter stops being listed as a known limitation |
+| Excess, mainly from R-R | Known limitation: timing alone can't separate normal AF beats from S. Any fix is a new idea for after Stage 2 |
+| Excess, not mainly from R-R | Known limitation, and Stage 1's explanation is corrected |
+
+**Limits.**
+- OOF has one AF patient (203) and DS2 has five. Results are read per patient, and beat counts are not treated as independent evidence.
+- DS2 is descriptive, as in every step. No DS2 number may shape item 6.
+- The DS2 numbers inherit the open final-model problem. Item1's final models score 0.960–0.968 on their own training beats, so they don't have item 4's failure.
+- Wide-QRS false positives and record 124's `J` beats stay known limitations and are not re-measured.
+
+**Implementation.**
+- One new script, `scripts/rhythm_fp.py`, writing to `artifacts/dechazal/stage2/item5/`. No change to `ecg/` or the training scripts.
+- Checks inside the script, which stop it on failure:
+  - its beat list matches `build_dataset` and the saved OOF rows in record, symbol and order
+  - rescored OOF beats reproduce the saved INT8 scores exactly
+  - DS2 false positives per record match each run's `per_record_metrics.csv`
+- Tests on synthetic data: rhythm assignment at and between annotations, the regular-timing substitution, and the excess rule.
