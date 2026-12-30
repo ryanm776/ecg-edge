@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win (last section), so item1 is unchanged and item 5 (the AF/flutter false-positive recheck) is done: AF and flutter stay a known limitation (last section). Item 6 (SVDB/INCART in training only) is next. No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) is in progress with an approved design (last section). No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -25,7 +25,8 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 item 4 design: global average pooling:** fixed and approved before any run.
 - **Stage 2 item 4 results:** GAP as a drop-in replacement doesn't win (INT8 OOF S PR-AUC 0.284 → 0.276; V PR-AUC 0.931 → 0.941, both within the spread), so Flatten stays. GAP's final models fail because of their BatchNorm running statistics. Item 5 is next.
 - **Stage 2 item 5 design: AF/flutter false-positive recheck:** a measurement on saved models, with no training. Approved before any code or run.
-- **Stage 2 item 5 results:** normal beats in AF or flutter are flagged far more often in two of six patients (203, 222), mainly because of R-R timing. It stays a known limitation. Item 6 is next.
+- **Stage 2 item 5 results:** normal beats in AF or flutter are flagged far more often in two of six patients (203, 222), mainly because of R-R timing. It stays a known limitation.
+- **Stage 2 item 6 design:** new patients from INCART at a fixed class mix, with a repeated-DS1 control. Approved before any code, signal download or run.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -1159,6 +1160,7 @@ Fixed on 2026-11-02, after the step 3b results and before any further run. This 
 5. **False-positive recheck on AF/flutter normal beats:** 222, 219 and 202 on DS2, and 203 in DS1 OOF.
    - Known limitations, recorded there: wide-QRS false positives (only 4 bundle-branch-block patients in DS1), and record 124's `J` beats.
 6. **SVDB/INCART added to training only,** as in "Parked idea: add training data from other PhysioNet databases". The OOF pool and DS2 stay MIT-BIH only.
+   - **INCART only (approved 2026-12-30).** SVDB's leads are unnamed, 37 of its 78 records are uncalibrated, and patient overlap with MIT-BIH can't be ruled out. See "Stage 2 item 6 design".
 
 **After item 6, Stage 2 stops.** No further tuning on DS1 OOF. Then:
 - the final-model procedure ("Required before deployment")
@@ -1617,3 +1619,119 @@ Written before any item 5 code or false-positive number. Status: approved on 202
 **Not answered:** why 210 and 221, which are in AF almost throughout, have few false positives. DS1 has only one scored AF patient, so OOF can't show how common the problem is.
 
 **Next: item 6,** SVDB/INCART added to training only. It needs its own design first, and no DS2 number from this section may shape it.
+
+## Stage 2 item 6 design: new patients from INCART, at a fixed class mix
+
+Second version, written before any item 6 code, signal download or run. Status: approved on 2026-12-30, before any of them. The first version (SVDB and INCART together, all usable beats) was rejected before any run: patients, class mix, amount of training and equipment all changed at once.
+
+**The question.** Does training on beats from new patients improve S detection on unseen MIT-BIH patients, when the class mix and the amount of training stay the same?
+
+**Three arms.** Seeds 42–46 each, item1's configuration (nsv_matched, `--normalize-rr`, lookback 10).
+
+| Arm | Training view of each fold model | Role |
+|---|---|---|
+| item1 (saved, not retrained) | DS1 | Reference |
+| repeat (new) | DS1 + the same DS1 beats again, with new jitter | Control: twice the training, no new patients |
+| incart (new) | DS1 + as many INCART beats of each class | Candidate |
+
+**incart against repeat is the clean comparison.** What is held equal, for every fold and seed:
+- **Number of training rows** and steps per epoch.
+- **Class mix.** The added N, S and V counts equal the fold's own DS1 counts, for example 11,400 / 555 / 3,178 in fold 0. The fixed class weights then give the same loss balance as item1.
+- **R-R normalization and INT8 calibration.** Both use only the DS1 part of the training view, so held-out beats get the same inputs in both arms.
+- **Everything else:** architecture, loss, jitter, early stopping, held-out folds. The OOF pool (48,585 beats) and DS2 stay MIT-BIH only.
+
+**What still can't be separated.** INCART patients come with INCART's equipment, lead placement and annotators. No outside database avoids this, and MIT-BIH has no unused patients. So a win means "adding INCART patients helps", not "any new patients would help".
+
+**Why INCART only.** From the header files, and the beat labels read in memory. No signals were read.
+
+| | INCART | SVDB, 41 calibrated records | SVDB, all 78 | European ST-T | Icentia11k |
+|---|---|---|---|---|---|
+| Lead close to MLII | **yes, II** | unnamed | unnamed | no (MLIII, MLI, V1–V5) | no (modified lead I) |
+| Amplitude calibrated | **every channel** | yes | 37 are not | yes | not checked |
+| Same patients as MIT-BIH | **not plausible** (St. Petersburg) | can't be ruled out | can't be ruled out | not plausible (European) | not plausible (Canada) |
+| S beats | 1,960 | 2,351 | 12,198 | 1,095 | 19 million |
+| Patients with S beats | 19 of 32 | not counted | 73 of 78 records | 65 of 90 records | not counted |
+
+- MIT-BIH was recorded in Boston. "Not plausible" is a judgment from where the recordings were made. No file links patients across databases.
+- INCART's patient numbers are in its headers, so its 75 records are grouped into 32 patients.
+- SVDB has the most S beats of the first four, but its leads and patient overlap can't be settled from what PhysioNet publishes.
+
+**How the INCART beats are drawn.**
+- For each fold and class, the needed number is drawn at random, spread as evenly over patients as the data allows. The draw depends on the seed, so the seed spread includes it.
+- For the final model that means at most 413 N, 259 S and 174 V beats per patient. S beats come from 19 patients, and one patient gives at most 27% of them. In DS1, record 209 gives 41%.
+- **One dose only: DS1 doubled.** Tripling it would take 56% of the added S beats from one patient.
+- S diversity is still limited. Only 6 INCART patients have 20 or more S beats, against 7 in DS1.
+
+**Class percentages are not varied here.** Each extra percentage is another chance to win by luck on the same OOF pool. Step 2b already changed the class balance through the loss weights, and S didn't improve.
+
+**Decision.** The metric is pooled-OOF INT8 S PR-AUC. "Beats" means a gain above the larger seed std of the pair, the rule used throughout Stage 2.
+
+| incart beats item1 | incart beats repeat | Conclusion | Carried forward |
+|---|---|---|---|
+| yes | yes | New INCART patients help | incart, if the V guard holds |
+| yes | no | The gain can't be told apart from longer training | item1 |
+| no | either | No detectable gain | item1 |
+
+- **V guard:** V PR-AUC must not fall below item1's or repeat's by more than the pair's larger seed std. If it does, item1 carries forward.
+- **repeat is a control, not a candidate.** It is not adopted, even if it beats item1.
+- Item1 is 0.284 ± 0.057, so incart needs at least 0.341.
+- Stage 2 stops after this item in every case.
+
+**What this experiment can detect.** Simulated with 5 seeds, normal scores and a seed std of 0.057 in every arm:
+
+| True S PR-AUC gain | Chance that incart beats both |
+|---|---|
+| 0 | 1% (5% against item1 alone) |
+| 0.06 | 26% |
+| 0.08 | 50% |
+| 0.10 | 70% |
+| 0.12 | 86% |
+
+A false win is unlikely. A real gain below about 0.10 can easily be missed, so "no detectable gain" must not be reported as "no effect". These chances cover seed variation only, not the choice of patients.
+
+**Preprocessing.**
+- Lead `II`, resampled to 360 Hz (`scipy.signal.resample_poly`), then the existing filter and feature code. Annotation positions are scaled and rounded.
+- `SYMBOL_MAP` is unchanged. INCART's F, n, Q and B beats (258) are dropped but count as R-R neighbors, as in MIT-BIH.
+
+**Measured on DS1 beforehand** (scratch scripts, no training):
+- **Sampling rate is not a problem.** Resampling DS1 to 257 Hz and back changed no S or V PR-AUC of item1's fold models by more than 0.001, on all five seeds.
+- **Amplitude matters.** Halving it lowers item1's mean S PR-AUC from 0.284 to 0.231. That is why uncalibrated records are excluded.
+- **The alignment check works.** The distance from each annotation to the largest filtered peak within 150 ms has a median within 1 sample in all 22 records.
+
+**Checks after the download, before any training.** The limits are judgment calls, fixed now. "Stop" means report to the user.
+
+| # | Check | If it fails |
+|---|---|---|
+| 1 | All 75 records match PhysioNet's SHA-256 list | Stop |
+| 2 | Alignment: a record's median distance is at most 8 samples, the range of the training jitter (INCART's positions are automatic) | Drop the record. Stop if more than 7 are dropped |
+| 3 | Lead: item1's final models, which never saw INCART, separate its V from N with a mean ROC-AUC of at least 0.80 | Stop |
+| 4 | Amplitude: the median over records of the QRS peak is within DS1's record range (0.66–3.04 mV) | Stop |
+| 5 | After any drops, every fold's class counts can be met with at most 35% of S from one patient | Stop |
+
+**Reported, never decisive:** S and V ROC-AUC, float rows, INT8 minus float, thresholds, operating points, +P for S and V, S ↔ V mix-ups, S AUC per record, S PR-AUC without 209, 203's false positives in AF and flutter, best epochs, and DS2.
+
+**Implementation.**
+- `ecg/data.py`: an INCART loader that reuses `extract_beats_from_record`. Ids look like `incartdb/I01`.
+- `ecg/cv.py`: a function that draws a given number of beats per class, spread evenly over patients.
+- `scripts/train_cv.py`: `--extra-train {none,repeat,incart}`, default `none`. It goes into `run_config` and `DEFAULT_CONFIG`, so one directory can't mix arms. DS1's own rows stay identical in all arms.
+- `scripts/check_incart.py`: the five checks, written to `stage2/item6/`.
+- Data goes to `data/incartdb`, which git ignores. The README gets the citation.
+
+**Tests.**
+- repeat and incart have equal class counts, in every fold and in the final model.
+- Normalization statistics and calibration beats are the same in all three arms.
+- No held-out record is in its fold's added beats, repeats included. INCART beats are never in the OOF pool or DS2.
+- The draw is even over patients, repeatable for a seed, and raises an error if a class has too few beats.
+- Resampling keeps beat positions and R-R intervals. A missing lead raises an error.
+- Without `--extra-train`, the training view is unchanged.
+- The fast and slow suites pass before any training.
+
+**Run procedure, after approval.**
+1. Write the code and tests, and run both suites.
+2. Download INCART (564 MB zipped, 795 MB unpacked), run the five checks and report. Training starts only if none says stop.
+3. Train both new arms, seeds 42–46, in `stage2/item6_repeat` and `stage2/item6_incart`.
+4. Before reading any score, confirm each run's configuration, class counts, normalization statistics and OOF pool.
+5. Run `compare_oof.py` twice with all five seeds, against item1 and against repeat.
+6. Record and report the result. The final-model procedure doesn't start before that.
+
+No databases, doses, percentages, caps or seeds are added after seeing a result.
