@@ -148,7 +148,7 @@ split. These files will be regenerated from the bn_folded model once the final-m
 
 ```bash
 pytest           # the fast tests, about 30 seconds
-pytest -m slow   # the 8 tests that train real models, about 4 minutes
+pytest -m slow   # the 10 tests that train real models, about 4 minutes
 pytest -m ""     # all 200 tests
 ```
 

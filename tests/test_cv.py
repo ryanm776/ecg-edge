@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ecg.cv import final_epochs, fold_masks, pool_oof
+from ecg.cv import draw_evenly, final_epochs, fold_masks, pool_oof
 from ecg.evaluate import abnormal_score, select_threshold
 
 RECORD_IDS = np.array(["a", "a", "b", "c", "c", "c", "201", "d", "201"], dtype=object)
@@ -91,3 +91,29 @@ def test_threshold_on_two_class_softmax_matches_binary():
 def test_abnormal_score_rejects_other_shapes():
     with pytest.raises(ValueError):
         abnormal_score(np.zeros((2, 2, 2)))
+
+
+def test_draw_evenly_spreads_each_class_over_patients_that_have_it():
+    # Class 0: patients a, b, c have 10, 10 and 2 beats. Class 1: only a (1 beat) and b (5).
+    labels = np.array([0] * 22 + [1] * 6)
+    groups = np.array(["a"] * 10 + ["b"] * 10 + ["c"] * 2 + ["a"] + ["b"] * 5)
+
+    drawn = draw_evenly(labels, groups, [12, 4], np.random.default_rng(0))
+
+    assert len(set(drawn)) == len(drawn) == 16
+    taken = {(c, g): int(((labels[drawn] == c) & (groups[drawn] == g)).sum()) for c in (0, 1) for g in "abc"}
+    assert taken == {(0, "a"): 5, (0, "b"): 5, (0, "c"): 2, (1, "a"): 1, (1, "b"): 3, (1, "c"): 0}
+
+
+def test_draw_evenly_is_repeatable_and_random():
+    labels, groups = np.zeros(100, dtype=int), np.repeat(["a", "b"], 50)
+
+    first, again, other = (draw_evenly(labels, groups, [10], np.random.default_rng(s)) for s in (1, 1, 2))
+
+    np.testing.assert_array_equal(first, again)
+    assert set(first) != set(other)
+
+
+def test_draw_evenly_rejects_a_class_with_too_few_beats():
+    with pytest.raises(ValueError, match="class 1"):
+        draw_evenly([0, 0, 1], ["a", "a", "b"], [1, 2], np.random.default_rng(0))
