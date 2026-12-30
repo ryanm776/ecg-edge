@@ -38,9 +38,10 @@ def test_train_cv_args(monkeypatch, tmp_path):
     assert args.variant == "bn_folded" and args.seeds == [42]
     # The defaults are the step 1b configuration.
     assert train_cv.run_config(args) == train_cv.DEFAULT_CONFIG == {"classes": "binary", "loss_weights": "matched",
-                                                                    "rr_lookback": 10, "normalize_rr": False}
+                                                                    "rr_lookback": 10, "normalize_rr": False,
+                                                                    "pooling": "flatten"}
     assert Path(args.artifacts_dir) == Path("artifacts") / "dechazal"
-    for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"]):
+    for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"], ["--pooling", "max"]):
         with pytest.raises(SystemExit):
             _parse(monkeypatch, *argv)
 
@@ -215,7 +216,7 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
     args = _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv",
                   "--loss-weights", "none")
     assert train_cv.run_config(args) == {"classes": "nsv", "loss_weights": "none", "rr_lookback": 10,
-                                         "normalize_rr": False}
+                                         "normalize_rr": False, "pooling": "flatten"}
     with pytest.raises(SystemExit):
         _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv")
     # Runs written before --rr-lookback existed read as the default lookback, 10.
@@ -223,6 +224,9 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
         _parse(monkeypatch, *base, "--rr-lookback", "30")
     with pytest.raises(SystemExit):
         _parse(monkeypatch, *base, "--normalize-rr")
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, *base, "--pooling", "gap")
+    assert _parse(monkeypatch, *base, "--pooling", "flatten").pooling == "flatten"
     assert _parse(monkeypatch, *base, "--rr-lookback", "10").rr_lookback == 10
 
 
@@ -334,6 +338,30 @@ def test_train_cv_rr_lookback_reaches_every_view_and_is_recorded(monkeypatch, tm
     assert (metrics["classes"], metrics["loss_weights"], metrics["rr_lookback"]) == ("nsv", "matched", 30)
     assert set(pd.read_csv(tmp_path / "cv_comparison_seeds.csv")["variant"]) == {"bn_folded+nsv+rr30"}
     # The directory now holds a lookback-30 configuration; the default lookback can't be added to it.
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, "--artifacts-dir", str(tmp_path), "--seeds", "43", "--classes", "nsv")
+
+
+@pytest.mark.slow
+def test_train_cv_gap_reaches_every_model_and_is_recorded(monkeypatch, tmp_path):
+    import tensorflow as tf
+
+    from ecg import data
+
+    monkeypatch.setattr(data, "build_dataset", _fake_build_dataset)
+    monkeypatch.setattr(sys, "argv", ["train_cv", "--epochs", "1", "--seeds", "42", "--calib-samples", "10",
+                                      "--artifacts-dir", str(tmp_path), "--classes", "nsv", "--pooling", "gap"])
+
+    train_cv.main()
+
+    run = tmp_path / "cv" / "bn_folded_seed42"
+    tflites = [run / "model_int8.tflite", *sorted((run / "folds").glob("*.tflite"))]
+    assert len(tflites) == 1 + len(train.CV_FOLDS)
+    for path in tflites:
+        ops = [op["op_name"] for op in tf.lite.Interpreter(model_path=str(path))._get_ops_details()]
+        assert "MEAN" in ops, path
+    assert json.loads((run / "metrics.json").read_text())["pooling"] == "gap"
+    assert set(pd.read_csv(tmp_path / "cv_comparison_seeds.csv")["variant"]) == {"bn_folded+nsv+gap"}
     with pytest.raises(SystemExit):
         _parse(monkeypatch, "--artifacts-dir", str(tmp_path), "--seeds", "43", "--classes", "nsv")
 

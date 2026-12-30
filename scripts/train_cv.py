@@ -18,7 +18,8 @@ on the unweighted validation loss, the criterion of `--loss-weights none`. `--rr
 `local_mean_rr` averages, for every view (training, OOF, DS2; Stage 2 step 3a). `--normalize-rr` (step 3b) standardizes
 the R-R features with mean/std fitted on each model's own training view (a fold model's: DS1 minus its held-out fold;
 the final model's: all DS1), applied to that model's training, held-out, DS2 and calibration inputs; never fitted on
-held-out or DS2 beats. One artifacts dir holds one configuration.
+held-out or DS2 beats. `--pooling gap` replaces Flatten with global average pooling (item 4). One artifacts dir
+holds one configuration.
 Writes <artifacts-dir>/cv/<variant>_seed<S>/ per seed and <artifacts-dir>/cv_comparison.{csv,md} plus
 cv_comparison_seeds.csv over all runs found there. In the tables, `int8_val`/`float_val` and `val_f1` refer
 to the pooled out-of-fold predictions, which play the role of validation.
@@ -62,8 +63,10 @@ LOSS_WEIGHTS = {
 # Step 2b: a balanced fold model early-stops on the unweighted val loss (plus L2), as `none` does, not on its
 # S-heavy weighted val loss over the patients it is then scored on (diagnosis.md, "Step 2b design").
 UNWEIGHTED_MONITOR = {"balanced"}
-# The configuration of runs written before --classes / --loss-weights / --rr-lookback / --normalize-rr existed.
-DEFAULT_CONFIG = {"classes": "binary", "loss_weights": "matched", "rr_lookback": RR_LOOKBACK, "normalize_rr": False}
+# The configuration of runs written before --classes / --loss-weights / --rr-lookback / --normalize-rr /
+# --pooling existed.
+DEFAULT_CONFIG = {"classes": "binary", "loss_weights": "matched", "rr_lookback": RR_LOOKBACK, "normalize_rr": False,
+                  "pooling": "flatten"}
 CV_COLUMNS = [
     "run", "variant", "calib_samples", "seed", "final_epochs", "model", "threshold_from", "threshold", "val_f1",
     "test_precision", "test_recall", "test_f1", "tp", "fp", "fn", "se_V", "pp_V", "se_S", "pp_S", "S_as_V", "V_as_S",
@@ -110,6 +113,9 @@ def parse_args():
                         help=f"Intervals averaged into local_mean_rr (default {RR_LOOKBACK}; step 3a: 30).")
     parser.add_argument("--normalize-rr", action="store_true",
                         help="Standardize the R-R features with each model's own training-view mean/std (step 3b).")
+    parser.add_argument("--pooling", choices=["flatten", "gap"], default="flatten",
+                        help="How the last feature map reaches the Dense layers: flatten, or gap (global average "
+                             "pooling, item 4).")
     parser.add_argument("--seeds", nargs="+", type=int, default=[42],
                         help="Run the full CV + final model once per seed (e.g. 42 43 44).")
     parser.add_argument("--artifacts-dir", default=os.path.join("artifacts", "dechazal"))
@@ -144,12 +150,12 @@ def parse_args():
 
 def run_config(args):
     return {"classes": args.classes, "loss_weights": args.loss_weights, "rr_lookback": args.rr_lookback,
-            "normalize_rr": args.normalize_rr}
+            "normalize_rr": args.normalize_rr, "pooling": args.pooling}
 
 
 def existing_configs(artifacts_dir):
-    """{run dir: {"classes", "loss_weights", "rr_lookback", "normalize_rr"}} of the runs under <artifacts_dir>/cv/ (DEFAULT_CONFIG for runs
-    written before the flags existed)."""
+    """{run dir: run_config} of the runs under <artifacts_dir>/cv/ (DEFAULT_CONFIG for settings a run was written
+    before)."""
     out = {}
     for path in sorted(glob.glob(os.path.join(artifacts_dir, "cv", "*", "metrics.json"))):
         with open(path) as f:
@@ -159,11 +165,12 @@ def existing_configs(artifacts_dir):
 
 
 def row_label(args):
-    """`variant` in the comparison tables: e.g. bn_folded, bn_folded+unweighted, bn_folded+nsv+rr30+rr_norm."""
+    """`variant` in the comparison tables: e.g. bn_folded, bn_folded+unweighted, bn_folded+nsv+rr30+rr_norm+gap."""
     label = args.variant + ("+nsv" if args.classes == "nsv" else "")
     label += {"matched": "", "none": "+unweighted", "balanced": "+balanced"}[args.loss_weights]
     label += "" if args.rr_lookback == RR_LOOKBACK else f"+rr{args.rr_lookback}"
-    return label + ("+rr_norm" if args.normalize_rr else "")
+    label += "+rr_norm" if args.normalize_rr else ""
+    return label + ("" if args.pooling == "flatten" else f"+{args.pooling}")
 
 
 def loss_weights(args, fit_labels):
@@ -272,7 +279,7 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
         print(f"\n=== seed {seed}, fold {k}: hold out {train.CV_FOLDS[k]} ===", flush=True)
         tf.keras.backend.clear_session()
         tf.keras.utils.set_random_seed(seed)
-        m = train.build_model(args.variant, spec_shape, tf, ecg_model, n_classes=n_classes)
+        m = train.build_model(args.variant, spec_shape, tf, ecg_model, n_classes=n_classes, pooling=args.pooling)
         weights = loss_weights(args, fit_tr[tr])
         fold_losses.append(loss_record(args, fit_tr[tr], weights))
         rr_norm, rr = rr_normalizer(args, X_tr_rr[tr])
@@ -313,7 +320,7 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     print(f"\n=== seed {seed}, final model: all DS1, {n_epochs} epochs (fold best: {best_epochs}) ===", flush=True)
     tf.keras.backend.clear_session()
     tf.keras.utils.set_random_seed(seed)
-    model = train.build_model(args.variant, spec_shape, tf, ecg_model, n_classes=n_classes)
+    model = train.build_model(args.variant, spec_shape, tf, ecg_model, n_classes=n_classes, pooling=args.pooling)
     final_weights = loss_weights(args, fit_tr)
     final_loss = loss_record(args, fit_tr, final_weights)
     final_rr_norm, rr = rr_normalizer(args, X_tr_rr)

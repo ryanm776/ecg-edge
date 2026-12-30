@@ -1,6 +1,7 @@
 import hashlib
 
 import numpy as np
+import pytest
 import tensorflow as tf
 
 from ecg.evaluate import min_int8_levels, predict_tflite
@@ -158,6 +159,30 @@ def _weights_sha256(weights):
 def test_binary_bn_folded_initial_weights_unchanged_by_n_classes():
     assert _weights_sha256(_seeded_weights()) == BN_FOLDED_SEED42_WEIGHTS_SHA256
     assert _weights_sha256(_seeded_weights(n_classes=1)) == BN_FOLDED_SEED42_WEIGHTS_SHA256
+    assert _weights_sha256(_seeded_weights(pooling="flatten")) == BN_FOLDED_SEED42_WEIGHTS_SHA256
+
+
+def test_gap_changes_only_the_dense_fusion_kernel():
+    flatten, gap = _seeded_weights(n_classes=3), _seeded_weights(n_classes=3, pooling="gap")
+
+    assert len(flatten) == len(gap)
+    changed = [(a.shape, b.shape) for a, b in zip(flatten, gap) if not np.array_equal(a, b)]
+    assert changed == [((3080, 64), (40, 64))]
+    assert build_multiscale_bn_folded_model(SPEC_SHAPE, n_classes=3, pooling="gap").count_params() == 7795
+
+
+def test_unknown_pooling_is_rejected():
+    with pytest.raises(ValueError, match="pooling"):
+        build_multiscale_bn_folded_model(SPEC_SHAPE, pooling="max")
+
+
+def test_gap_int8_conversion_uses_mean_and_no_standalone_batchnorm_ops():
+    X_spec, X_rr = _random_data(20)
+    model = build_multiscale_bn_folded_model(SPEC_SHAPE, n_classes=3, pooling="gap")
+    ops = _op_names(convert_to_int8_tflite(model, X_spec, X_rr, num_samples=20, seed=0))
+    assert ops.count("MEAN") == 1
+    assert "MUL" not in ops
+    assert "ADD" not in ops
 
 
 def test_multiclass_bn_folded_differs_from_binary_only_in_output_layer():
