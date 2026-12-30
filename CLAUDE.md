@@ -45,9 +45,9 @@ These load only when files in those folders are read. Read the matching one befo
 
 Stage 2 improves S-beat detection. The full plan and every result are in `artifacts/diagnosis.md` ("Stage 2 plan", "Remaining Stage 2 plan"). Read the relevant section before designing a run.
 
-- **Carried configuration:** nsv_matched (N 0.75 / S 0.25 / V 0.25) + `--normalize-rr`, R-R lookback 10, seeds 42–46. Its runs in `stage2/item1_207_fix` are item 4's reference.
-- **Done:** steps 1–3b and item 1. Items 2 and 3 were dropped before any run.
-- **Next:** item 4, global average pooling instead of Flatten. Then (5) the AF/flutter normal-beat FP recheck and (6) SVDB/INCART in training only.
+- **Carried configuration:** nsv_matched (N 0.75 / S 0.25 / V 0.25) + `--normalize-rr`, R-R lookback 10, seeds 42–46. Its runs in `stage2/item1_207_fix` are the reference for later items.
+- **Done:** steps 1–3b, item 1, and item 4 (global average pooling: no gain, Flatten stays). Items 2 and 3 were dropped before any run.
+- **Next:** item 5, the AF/flutter normal-beat FP recheck. Then (6) SVDB/INCART in training only.
 - The list is fixed: add nothing after seeing a result. After item 6 Stage 2 stops (no more tuning on DS1 OOF), then the final-model procedure, one DS2 evaluation, and firmware.
 - The threshold stays on `abnormal_score` (1 − P(N)). Report +P for S and V for every multiclass run.
 - Multiclass is N/S/V only (F and Q are dropped); say so in the README wherever results are compared with the literature.

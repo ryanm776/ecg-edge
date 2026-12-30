@@ -105,14 +105,17 @@ def parse_args():
 EARLY_STOP_PATIENCE = 12
 
 
-def build_model(variant, spec_shape, tf, ecg_model, n_classes=1):
+def build_model(variant, spec_shape, tf, ecg_model, n_classes=1, pooling="flatten"):
     """The float model for a variant (qat starts from the bn_folded architecture). `n_classes=3` gives
-    the N/S/V softmax head, bn_folded only."""
+    the N/S/V softmax head and `pooling="gap"` global average pooling, bn_folded only."""
     if variant == "baseline":
         if n_classes != 1:
             raise ValueError("The baseline architecture is binary only")
+        if pooling != "flatten":
+            raise ValueError("The baseline architecture only supports pooling='flatten'")
         return ecg_model.build_multiscale_ptq_model(spec_shape)
-    return ecg_model.build_multiscale_bn_folded_model(spec_shape, keras_mod=tf.keras, n_classes=n_classes)
+    return ecg_model.build_multiscale_bn_folded_model(spec_shape, keras_mod=tf.keras, n_classes=n_classes,
+                                                      pooling=pooling)
 
 
 MONITOR_KEY = "val_monitor_loss"

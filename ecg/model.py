@@ -38,7 +38,7 @@ def build_multiscale_ptq_model(spec_shape):
     return tf.keras.models.Model(inputs=[spec_input, rr_input], outputs=output)
 
 
-def build_multiscale_bn_folded_model(spec_shape, keras_mod=tf.keras, n_classes=1):
+def build_multiscale_bn_folded_model(spec_shape, keras_mod=tf.keras, n_classes=1, pooling="flatten"):
     """Same layers/hyperparameters as build_multiscale_ptq_model, but each conv is
     Conv2D (linear) -> BatchNormalization -> ReLU6, with BN applied per branch *before*
     the concatenate. BN can then be folded into the conv weights at conversion, instead
@@ -53,8 +53,15 @@ def build_multiscale_bn_folded_model(spec_shape, keras_mod=tf.keras, n_classes=1
     `n_classes=1` is the binary model (one sigmoid unit, P(abnormal)); `n_classes=3` gives a softmax
     over N/S/V. Only the output layer depends on it, so the binary model's initial weights at a given
     seed are the same as before the option existed.
+
+    `pooling` reduces the last feature map before the Dense fusion: "flatten" keeps every position, "gap"
+    averages each channel over frequency and time (Stage 2 item 4). At a given seed only the Dense(64)
+    kernel's initial weights depend on it.
     """
     layers = keras_mod.layers
+    pooling_layers = {"flatten": layers.Flatten, "gap": layers.GlobalAveragePooling2D}
+    if pooling not in pooling_layers:
+        raise ValueError(f"pooling must be one of {sorted(pooling_layers)}, got {pooling!r}")
 
     def conv_bn_relu6(x, filters, kernel_size):
         x = layers.Conv2D(filters=filters, kernel_size=kernel_size, padding="same", kernel_regularizer="l2")(x)
@@ -71,7 +78,7 @@ def build_multiscale_bn_folded_model(spec_shape, keras_mod=tf.keras, n_classes=1
     x = layers.MaxPool2D(pool_size=(2, 2))(x)
 
     x = conv_bn_relu6(x, 32, (3, 3))
-    x = layers.Flatten()(x)
+    x = pooling_layers[pooling]()(x)
 
     # 5-Feature R-R Timing Branch
     rr_input = layers.Input(shape=(5,), name="rr_input")
