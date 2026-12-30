@@ -148,7 +148,7 @@ split. These files will be regenerated from the bn_folded model once the final-m
 
 ```bash
 pytest           # the fast tests, about 30 seconds
-pytest -m slow   # the 7 tests that train real models, about 4 minutes
+pytest -m slow   # the 8 tests that train real models, about 4 minutes
 pytest -m ""     # all 200 tests
 ```
 
@@ -211,6 +211,9 @@ Known limitations:
   or set the threshold. Check the per-record validation table before you trust a threshold.
 - **Train has few S beats.** It has 670, and 383 of them are from record 209.
 - **Test S beats are mostly from one patient.** Record 232 has 1,381 of DS2's 1,836 (75%).
+- **Only one scored DS1 patient has AF or flutter.** Record 203 causes 81% of the cross-validation false
+  positives. Its normal beats arrive irregularly, and the model often takes them for S beats
+  (`artifacts/diagnosis.md`, "Stage 2 item 5 results").
 - **201 and 202 are the same patient.** The published split puts 201 in DS1 and 202 in DS2. The split
   keeps this for comparability. `scripts/train.py` and `tests/test_splits.py` document it, and
   `train.py` also reports test metrics without 202 (`*_excl_202` in `metrics.json` and

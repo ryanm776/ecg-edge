@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win (last section), so item1 is unchanged and item 5 (the AF/flutter false-positive recheck) is next. Its design is approved ("Stage 2 item 5 design"). No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win (last section), so item1 is unchanged and item 5 (the AF/flutter false-positive recheck) is done: AF and flutter stay a known limitation (last section). Item 6 (SVDB/INCART in training only) is next. No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -25,6 +25,7 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 item 4 design: global average pooling:** fixed and approved before any run.
 - **Stage 2 item 4 results:** GAP as a drop-in replacement doesn't win (INT8 OOF S PR-AUC 0.284 → 0.276; V PR-AUC 0.931 → 0.941, both within the spread), so Flatten stays. GAP's final models fail because of their BatchNorm running statistics. Item 5 is next.
 - **Stage 2 item 5 design: AF/flutter false-positive recheck:** a measurement on saved models, with no training. Approved before any code or run.
+- **Stage 2 item 5 results:** normal beats in AF or flutter are flagged far more often in two of six patients (203, 222), mainly because of R-R timing. It stays a known limitation. Item 6 is next.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -1542,3 +1543,77 @@ Written before any item 5 code or false-positive number. Status: approved on 202
   - rescored OOF beats reproduce the saved INT8 scores exactly
   - DS2 false positives per record match each run's `per_record_metrics.csv`
 - Tests on synthetic data: rhythm assignment at and between annotations, the regular-timing substitution, and the excess rule.
+
+## Stage 2 item 5 results: AF/flutter false-positive recheck
+
+`scripts/rhythm_fp.py` on item1's saved models, seeds 42–46, INT8. Full tables: `stage2/item5/rhythm_fp.md`. The consistency checks passed on every seed: rescored OOF beats equal the saved INT8 scores, and DS2 false positives match per record.
+
+**Answers.**
+1. **Yes in some patients, not in all.** Two of the six patients with scored AF or flutter (203 and 222) have a clear excess of false positives. 210, 219 and 221 don't.
+2. **R-R timing is the main cause by the rule fixed in the design,** but a control shows that the test is less specific than the design assumed.
+
+**AF/flutter stays a known limitation.** The carried configuration doesn't change.
+
+**Measurement 1: false-positive rate on normal beats, at each seed's selected threshold.**
+
+| Record | Rhythm | Normal beats | FP, seeds 42 / 43 / 44 / 45 / 46 | Rate | Sinus rate | Excess | Excess at the 0.90-recall threshold |
+|---|---|---|---|---|---|---|---|
+| 203 (OOF) | AF | 2,050 | 511 / 217 / 320 / 471 / 368 | 0.184 ± 0.058 | 0.003 (other records) | **yes** | yes |
+| 203 (OOF) | flutter | 473 | 151 / 80 / 116 / 161 / 124 | 0.267 ± 0.067 | 0.003 (other records) | **yes** | yes |
+| 222 (DS2) | AF | 188 | 106 / 105 / 34 / 68 / 108 | 0.448 ± 0.174 | 0.025 (same record) | **yes** | yes |
+| 222 (DS2) | flutter | 741 | 396 / 428 / 205 / 315 / 378 | 0.465 ± 0.119 | 0.025 (same record) | **yes** | yes |
+| 202 (DS2) | AF | 932 | 259 / 107 / 2 / 3 / 50 | 0.090 ± 0.115 | 0.000 (same record) | no | yes |
+| 202 (DS2) | flutter | 104 | 80 / 72 / 0 / 0 / 26 | 0.342 ± 0.370 | 0.000 (same record) | no | yes |
+| 210 (DS2) | AF | 2,401 | 173 / 37 / 2 / 3 / 25 | 0.020 ± 0.030 | 0.008 (other records) | no | no |
+| 219 (DS2) | AF | 1,752 | 199 / 73 / 2 / 31 / 125 | 0.049 ± 0.045 | 0.117 (same record) | no | no |
+| 221 (DS2) | AF | 1,993 | 117 / 15 / 0 / 5 / 67 | 0.020 ± 0.025 | 0.008 (other records) | no | no |
+
+- 202 has no false positives in sinus rhythm at any seed, and 2–259 in AF. It fails the excess rule at the selected threshold only because its rate varies so much with the seed.
+- 219 is flagged more often in sinus rhythm than in AF, so AF isn't what separates its false positives.
+- 203 has no sinus beats, so its excess can't be separated from other differences between patients. 222's can, because it is measured within the record.
+- **AF and flutter hold most of the false positives.** At the selected threshold they are 81% of the OOF false positives, from 5.7% of the normal beats, and all of them come from 203. On DS2 they are 72%, from 18%.
+- **FN side:** V recall is not lower in AF: 0.972 in 203 (sinus, other records: 0.913) and 0.956 on DS2 (sinus 0.948). Of the S beats in AF, 1.4 of 2 are flagged in the OOF pool and 12.2 of 27 on DS2 (means over seeds), too few for a rate.
+
+**Measurement 2: false positives that disappear with regular timing** (mean over seeds with false positives):
+
+| Record, rhythm | Selected threshold | 0.90-recall threshold | Called S (selected) |
+|---|---|---|---|
+| 203 AF | 92% | 71% | 67% |
+| 203 flutter | 82% | 55% | 59% |
+| 222 AF | 92% | 81% | 84% |
+| 222 flutter | 76% | 55% | 66% |
+| 202 AF | 97% | 86% | 97% |
+| 202 flutter | 47% | 16% | 99% |
+
+- In every group with an excess at the selected threshold, at least half disappear. So R-R is the main cause there, as Stage 1 inferred.
+- 202's flutter is the exception: most of its false positives stay at both thresholds. It has 104 beats.
+- **Controls:**
+
+| Beats | OOF, selected | OOF, 0.90 recall | DS2, selected | DS2, 0.90 recall |
+|---|---|---|---|---|
+| Unflagged sinus N, newly flagged | under 0.1% | 0.2–0.5% | 0.3% or less | 0.1–2.1% |
+| Flagged S, lost (mean) | 80% | 76% | 98% | 95% |
+| Flagged V, lost (mean) | 48% | 27% | 47% | 24% |
+| Sinus false positives, gone (mean) | 65% | 42% | 71% | 47% |
+
+- **The V row was added after seeing the first results,** to check whether regular timing lowers every score. It partly does: the model loses about half of its V detections at the selected threshold, so V also depends on timing, not only on shape. The 50% bar is therefore weak evidence by itself.
+  - AF false positives in 203 and 222 (92%) go well beyond the V level and are close to the S level. For AF the conclusion is firm.
+  - Flutter (76–82%, and 55% at the 0.90-recall threshold) is closer to the V level. Timing contributes, but shape may too.
+- Timing also explains most sinus false positives, so this isn't specific to AF. AF and flutter produce more beats with that timing.
+
+**Measurement 3: record-level false positives since Stage 1,** seeds 42 / 43 / 44, each run at its own threshold:
+
+| Record | Stage 1 | Step 1b | item1 |
+|---|---|---|---|
+| 203 (OOF) | 225 / 152 / 65 | 487 / 170 / 330 | 663 / 297 / 436 |
+| 222 (DS2) | 203 / 712 / 491 | 551 / 322 / 545 | 581 / 564 / 248 |
+| 219 (DS2) | 0 / 190 / 4 | 25 / 4 / 193 | 275 / 105 / 2 |
+| 202 (DS2) | 1 / 93 / 2 | 15 / 60 / 167 | 339 / 179 / 2 |
+
+- 203's false positives rose from a mean of 147 to 465, and 222's stayed at about 465. Stage 2 has not reduced this problem. Features, loss, output classes and thresholds all changed between these runs, so the cause of the rise is not identified.
+
+**What this means for the device.** For patients like 203 and 222, 18–47% of normal beats in AF or flutter would raise an alarm. One beat's timing can't tell a normal AF beat from an early S beat. A rhythm-level AF check that marks or holds back S calls is an idea for after Stage 2. It is not added to the list.
+
+**Not answered:** why 210 and 221, which are in AF almost throughout, have few false positives. DS1 has only one scored AF patient, so OOF can't show how common the problem is.
+
+**Next: item 6,** SVDB/INCART added to training only. It needs its own design first, and no DS2 number from this section may shape it.
