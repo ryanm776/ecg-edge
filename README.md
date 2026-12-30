@@ -166,8 +166,9 @@ download. Run the slow tests before you commit a change to `ecg/` or `scripts/`.
 | `deployment_model/` | The Arduino sketch for the ESP32-S3 and the headers it links against. |
 | `train_pipeline.ipynb` | The original Colab notebook. It is superseded and kept for reference. |
 
-`CLAUDE.md` describes the architecture in more detail: the data pipeline, the model, and what the
-firmware expects from the exported model.
+The `CLAUDE.md` files describe the architecture in more detail: `ecg/CLAUDE.md` covers the data pipeline
+and the model, `scripts/CLAUDE.md` the cross-validation, and `deployment_model/CLAUDE.md` what the firmware
+expects from the exported model.
 
 ## Data split
 
