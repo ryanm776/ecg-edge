@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run (last section), so item 4 (global average pooling instead of Flatten) is next, with item1 as its reference. No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win (last section), so item1 is unchanged and item 5 (the AF/flutter false-positive recheck) is next. No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -22,6 +22,8 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 item 1: record 207 flutter-episode R-R fix:** an interval with a `[`, `]` or `!` annotation between its beats is invalid, as in WFDB `bxb`. Only 207 changes.
 - **Stage 2 item 1 results:** the sanity rerun passes (S PR-AUC 0.230 → 0.284, V PR-AUC 0.933 → 0.931, both within the spread). It is the reference for the next item.
 - **Stage 2 items 2 and 3: dropped before any run:** the patient-relative R-R feature isn't workable as specified, and robust scaling lost its motivation with item 1. Item 4 is next.
+- **Stage 2 item 4 design: global average pooling:** fixed and approved before any run.
+- **Stage 2 item 4 results:** GAP as a drop-in replacement doesn't win (INT8 OOF S PR-AUC 0.284 → 0.276; V PR-AUC 0.931 → 0.941, both within the spread), so Flatten stays. GAP's final models fail because of their BatchNorm running statistics. Item 5 is next.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -570,6 +572,7 @@ Fixes are ordered from most fundamental to least: input correctness → objectiv
 - the training normal-beat cap: cap vs. no cap, and random vs. first-N sampling under the cap (below)
 - nested validation, the fix for early stopping on the held-out fold (below)
 - patient-relative R-R features (relative to each patient's recent rhythm): was item 2 of "Remaining Stage 2 plan"; dropped before any run (see "Stage 2 items 2 and 3: dropped before any run").
+- stabilized GAP: find out why the BatchNorm running statistics don't match the trained weights, fix that, and check stability on training beats before any comparison (see "Stage 2 item 4 results").
 - robust scaling of the R-R features (median/IQR instead of mean/std): was item 3 of "Remaining Stage 2 plan"; no longer relevant after item 1, so skipped (same section).
 
 **Known limitation: early stopping on the held-out fold.** This affects every OOF result, Stage 2 included.
@@ -1333,3 +1336,143 @@ Neither item was run. Both are dropped from "Remaining Stage 2 plan". The fixed 
 - Robust scaling changes the divisor, not the shape of the distribution: a 5.9 s pause stays an outlier under either scaling. What bounds such values is clipping, and that is already a firmware requirement ("Stage 2 item 1", "Deployment requirements").
 
 **Decision: item 3 is skipped.** The next item to run is item 4 (global average pooling instead of Flatten), with `stage2/item1_207_fix` as its reference.
+
+## Stage 2 item 4 design: global average pooling
+
+Written before any item 4 code or run. Status: approved on 2026-12-30, before any code or run.
+
+**The change.** In `build_multiscale_bn_folded_model`, `GlobalAveragePooling2D` replaces `Flatten` after the last ReLU6. Dense(64), dropout, L2, the loss, the features and the training procedure stay the same.
+- Candidate: item1's configuration (nsv_matched, `--normalize-rr`, lookback 10) plus `--pooling gap`, seeds 42-46, in `stage2/item4_gap`.
+- Reference: `stage2/item1_207_fix`, not retrained.
+
+**What pooling discards.** The last feature map is 16 frequency × 6 time positions × 32 channels. Pooling keeps one mean per channel, so 3,072 values become 32.
+- Dense(64) no longer sees where in the beat, or at what frequency, a channel responded. Only what the convolutions encode in the channels survives.
+- A response at 1 of the 96 positions is divided by 96.
+- V detection relies on shape (Stage 1, step 3), so V PR-AUC is the main risk.
+
+**What else changes with it.** These follow from the smaller Dense input and can't be separated from pooling in this run:
+
+| | Flatten | GAP |
+|---|---|---|
+| Dense(64) parameters | 197,184 | 2,624 |
+| Model parameters (N/S/V) | 202,355 | 7,795 |
+| R-R share of the Dense(64) inputs | 8 of 3,080 (0.3%) | 8 of 40 (20%) |
+| Initial weight limit of Dense(64) (Glorot) | 0.044 | 0.240 |
+| L2 penalty at initialization (seed 42) | 1.50 | 0.75 |
+
+- S information is mainly in the R-R inputs (Stage 1, step 2). An S gain could therefore come from the larger R-R share, not from fewer parameters or from pooling itself. The result must not claim one cause.
+- `val_loss` includes L2, so early stopping uses the same definition but a different L2 level. Best epochs are reported. The reference's fold models stop at epochs 3-33 of 100. If a GAP fold's best epoch is above 88, patience 12 can't trigger before the cap. That is reported as a limitation, and the run isn't extended.
+
+**INT8 risk: few levels for the pooled features.**
+- The converter gives both inputs of the second concatenate one scale. The R-R branch reaches 6.0, so that scale is about 6/255 = 0.0235.
+- Pooled means are much smaller. Averaging the feature maps of item1's five final models (3,000 DS1 training beats) gives maxima of 0.34-1.34, which is 14-56 levels at that scale. The median channel spans less than one level.
+- Those models were trained with Flatten, so this shows the mechanism and doesn't predict the GAP models. Trained GAP models may produce larger means.
+- Checks: `compare_oof.py`'s INT8 minus float table, and `min_int8_levels` in `metrics.json`. The second is per tensor, so the levels per pooled channel are also reported.
+- The INT8 rows decide. If float wins and INT8 doesn't, GAP is not adopted. Separate scaling would be a new item, and the list is fixed.
+
+**Decision (the rule of "Remaining Stage 2 plan").**
+- Win: pooled-OOF INT8 S PR-AUC gains more than the larger seed std of the two runs. Item1 is 0.284 ± 0.057, so GAP needs a mean above 0.341, or higher if its own std is larger.
+- Guard: V PR-AUC must not fall by more than the larger seed std. Item1 is 0.931 ± 0.019, so the floor is 0.912, or lower if GAP's std is larger.
+- A noisier GAP model loosens its own guard. The rule stays, but the result also states whether V would pass against item1's std alone.
+
+| Outcome | What carries forward to items 5 and 6 |
+|---|---|
+| S wins, V guard holds | GAP |
+| S wins, V guard fails | Flatten |
+| S within the spread, whatever the size saving | Flatten |
+| S drops beyond the spread | Flatten |
+
+- **A tie keeps Flatten, although GAP is about 14× smaller as a file.** The rule makes size a reported number, not a criterion. GAP saves flash but not peak RAM (below).
+
+**Reported, never decisive:**
+- S and V ROC-AUC, float rows, thresholds, operating points, S and V +P, S ↔ V mix-ups, per-record S AUC, best and final epochs, and DS2.
+- Per-record V vs. own-N ROC-AUC for the 12 records with at least 20 V beats, computed from the saved OOF predictions. Five records (208, 106, 223, 203, 119) hold 2,873 of the 3,589 V beats (80%), so the pooled value can hide a loss in the others.
+
+**Implementation.**
+- `ecg/model.py`: `pooling="flatten"` argument. `"gap"` selects the new layer, and any other value raises an error.
+- `scripts/train.py`: `build_model` passes `pooling` through. No new `train.py` option.
+- `scripts/train_cv.py`: `--pooling {flatten,gap}`, default `flatten`. It goes into `run_config` (and so `metrics.json`) and `DEFAULT_CONFIG`, so older runs read as `flatten` and one directory can't mix the two. Table label: `+gap`.
+- Run directories stay `bn_folded_seed<S>`. `compare_oof.py` needs no change.
+- `ecg/CLAUDE.md` and `scripts/CLAUDE.md` describe the option.
+
+**Tests.**
+- The seed-42 digest test passes unchanged, for the default and for an explicit `pooling="flatten"`.
+- At one seed, GAP and Flatten start with identical weights except the Dense(64) kernel (checked on untrained models).
+- The N/S/V GAP model has 7,795 parameters. Its INT8 conversion contains `MEAN` and no `MUL` or `ADD`.
+- A run without the `pooling` key reads as `flatten`, a mixed directory is refused, and `--pooling gap` reaches the fold and final models and `metrics.json`.
+- Both the fast and the slow suites pass before any training.
+
+**Firmware (nothing is exported).**
+- **MEAN is supported.** The installed `TensorFlowLite_ESP32` 1.0.0 registers it in `AllOpsResolver`, which the sketch uses. Its INT8 kernel accepts different input and output scales and needs 128 bytes of scratch memory. This comes from reading the source, not from running it on the device.
+- The GAP model also drops Flatten's `SHAPE`, `STRIDED_SLICE`, `PACK` and `RESHAPE` ops.
+- **Flash:** the INT8 file goes from 209,704 to 14,544 bytes (untrained models; item1's trained files are 213,168).
+- **Arena: no saving at the peak.** Live tensors peak at 12,680 bytes in both models, at the first concatenate (two 33 × 12 × 8 inputs and their 33 × 12 × 16 output). That leaves 3,704 of the 16,384 bytes for the interpreter's own structures and scratch memory.
+- 12,680 is a lower bound computed from tensor lifetimes. The results give it for both models, plus a host measurement with the `tflite-micro` Python package under WSL if it installs. Host pointers are 64-bit, so that number is an estimate. The real one is `arena_used_bytes()` on the device, during firmware work.
+- **Separate issue, for any N/S/V model:** the sketch compares `output[0]` with the threshold. For N/S/V, `output[0]` is P(N), so it would alert on normal beats. The firmware step must use 1 − P(N).
+
+**Run procedure, after approval.**
+1. Implement the option and tests, and run both suites.
+2. Train: `python scripts/train_cv.py --seeds 42 43 44 45 46 --classes nsv --normalize-rr --pooling gap --artifacts-dir artifacts/dechazal/stage2/item4_gap`. Item1 took about 20 minutes per seed. GAP's epoch count is unknown.
+3. Before reading any result, check every run's configuration, that the OOF pool is the same 48,585 beats, and that the R-R statistics equal item1's.
+4. Compare: `python scripts/compare_oof.py --runs item1=artifacts/dechazal/stage2/item1_207_fix/cv item4=artifacts/dechazal/stage2/item4_gap/cv --seeds 42 43 44 45 46 --out-dir artifacts/dechazal/stage2/item4`. `--seeds` is required because the default is 42 43 44.
+5. Record the results here and report them before item 5 starts.
+
+No seeds, pooling variants or Dense sizes are added after seeing a result.
+
+## Stage 2 item 4 results: global average pooling
+
+**Runs.** item4 is item1's configuration plus `--pooling gap`, seeds 42–46 (`stage2/item4_gap`). The reference is `stage2/item1_207_fix`.
+- Checked before reading any score: every run has the intended configuration. Loss weights, fold and final R-R statistics, and the 48,585 OOF beats and their labels are identical to item1's.
+- The seeds ran two at a time in separate processes. A short GAP training gave bit-identical weights alone and as three parallel copies.
+
+**Decision metrics: pooled OOF, INT8.** Seeds 42 / 43 / 44 / 45 / 46, then mean ± std. Table: `stage2/item4/oof_comparison.md`.
+
+| Metric | item1 (Flatten) | item4 (GAP) | Gain | Spread | Exceeds / separated |
+|---|---|---|---|---|---|
+| **S PR-AUC (primary)** | 0.318 / 0.345 / 0.254 / 0.201 / 0.303 = 0.284 ± 0.057 | 0.252 / 0.289 / 0.207 / 0.377 / 0.255 = 0.276 ± 0.064 | −0.008 | 0.064 | no / no |
+| S ROC-AUC | 0.890 ± 0.008 | 0.916 ± 0.032 | +0.027 | 0.032 | no / no |
+| **V PR-AUC (guard)** | 0.924 / 0.953 / 0.908 / 0.923 / 0.947 = 0.931 ± 0.019 | 0.943 / 0.930 / 0.934 / 0.950 / 0.949 = 0.941 ± 0.009 | +0.010 | 0.019 | no / no |
+| V ROC-AUC | 0.984 ± 0.005 | 0.987 ± 0.002 | +0.003 | 0.005 | no / no |
+
+- **Decision: GAP as a drop-in replacement doesn't win. Flatten carries forward, and item1 stays the reference.** S PR-AUC doesn't gain, and is lower in 4 of 5 seeds.
+- The V guard holds, also against item1's std alone. The expected V loss from discarding position didn't happen in V vs. N ranking.
+- The float rows give the same verdicts. INT8 − float: the largest per-seed gap of any decision metric is 0.007 (S PR-AUC), so the shared scale cost nothing measurable in OOF, although 3–17 of the 32 pooled channels span fewer than 10 levels (final models, 1,000 DS1 beats).
+
+**Descriptive (never decisive):**
+- **Per-record S vs. own-N ROC-AUC:** 209 rises to 0.986–0.997 (item1 0.815–0.972). 124 falls to 0.138–0.256 (0.274–0.589). 118, 207, 220 and 223 are at least 0.990 on every seed.
+- **Per-record V vs. own-N ROC-AUC** (12 records): 215 is 0.985–0.995 (item1 0.835–0.985). 205 drops to 0.894 in seed 43, and 124 is 0.962–0.990 (0.982–0.993). The rest are close.
+- **At each run's selected threshold:**
+  - FN side: S recall (flagged abnormal) 0.325 ± 0.066 against 0.455 ± 0.038; V recall 0.887 ± 0.017 against 0.903 ± 0.023.
+  - FP side: N false-positive rate 0.012 ± 0.004 against 0.014 ± 0.003.
+  - S ↔ V mix-ups: V called S 453 ± 82 against 291 ± 92; S called V 152 ± 61 against 154 ± 29.
+- **At target recall 0.90:** 2,708 ± 1,087 N false positives (2,691 ± 362), +P_S 0.169 ± 0.011 (0.160 ± 0.040), +P_V 0.641 ± 0.126 (0.698 ± 0.080). At 0.95: 6,003 ± 3,467 (9,627 ± 806).
+- Best epochs are 2–42, so no fold reached the 100-epoch cap.
+
+**GAP training is unstable, and its final models are unusable.**
+
+| DS2, final models (INT8, never used for a choice) | PR-AUC | F1 | FP | FN | Se_S | Se_V |
+|---|---|---|---|---|---|---|
+| item1 | 0.884 ± 0.020 | 0.809 ± 0.023 | 1,009 ± 594 | 940 ± 399 | 0.438 ± 0.225 | 0.906 ± 0.067 |
+| item4 | 0.657 ± 0.287 | 0.455 ± 0.276 | 19,537 ± 19,761 | 602 ± 769 | 0.269 ± 0.289 | 0.600 ± 0.547 |
+
+- Seed 45 flags all 44,218 DS2 normal beats. Seeds 44 and 46 never call a beat V.
+- **It isn't a DS2 effect.** On 6,400 of their own training beats, the GAP final models' accuracy is 0.775 / 0.356 / 0.764 / 0.208 / 0.750 in inference mode. With each batch's own statistics in BatchNorm and dropout active, it is 0.935–0.947. The item1 models score 0.960–0.970 in both modes. So the weights fit, and the BatchNorm running averages used at inference don't match them. Why GAP makes this worse was not investigated.
+- Validation loss swings from epoch to epoch in the two seeds inspected. In seed 42's first fold it goes 0.17, 1.53, 0.08, 0.05, 0.75.
+- Fold models avoid this because early stopping restores the best epoch. The final model trains a fixed number of epochs with no such selection. That is the open final-model problem ("Required before deployment"), much stronger here.
+- The fold models are affected too, so GAP's OOF scores may be biased in either direction, by an amount not measured. Picking lucky epochs on the held-out patients would raise them. Stopping before training settles would lower them: 7 of 25 GAP folds have their best epoch at 5 or earlier, against 2 of 25 for item1.
+- **What the result covers:** GAP as a drop-in replacement, with everything else unchanged, doesn't win. It doesn't show that GAP can't win with training that suits it. The design covered INT8 scaling, L2 and the epoch cap, but not training stability. A short trial run, looking only at validation loss and training-beat accuracy, would probably have shown the problem.
+- A stabilized GAP run is parked for after Stage 2 ("Stage 2 plan", "Parked"). Running it now would add an item after seeing a result.
+
+**Size and arena:**
+
+| | Flatten | GAP |
+|---|---|---|
+| Parameters (N/S/V) | 202,355 | 7,795 |
+| INT8 file, trained | 208.2 KB | 17.5 KB |
+| Live tensors at the peak (computed) | 12,680 bytes | 12,680 bytes |
+| Arena used, host measurement (seed 42) | 17,152 bytes | 16,752 bytes |
+
+- The host measurement uses the `tflite-micro` Python package on 64-bit Linux. Pointers are 32-bit on the ESP32-S3, and the installed library is an older version, so the device number will differ.
+- **Both exceed the sketch's 16,384 bytes on the host.** The Flatten model that carries forward may not fit the 16 KB arena. Measure `arena_used_bytes()` on the device during firmware work, and raise `kTensorArenaSize` if needed.
+
+**Next: item 5,** the AF/flutter normal-beat false-positive recheck, on item1.
