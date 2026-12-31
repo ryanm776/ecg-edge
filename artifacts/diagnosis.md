@@ -2320,3 +2320,53 @@ Written on 2026-12-31, before the check was run on all recordings. It asks one q
 4. After the drops, at least 50 patients have 20 or more V beats, and no patient has over 10% of them. AF and poor-signal beats don't count.
 
 If any limit fails, VitalDB isn't used. A pass doesn't start the test. The model, threshold, pass marks and AF rule are fixed first, in their own section.
+
+## VitalDB label check results
+
+Run on 2026-12-31 after the limits were committed (`1cdcd35`). No model was loaded or scored. **All four checks pass, so VitalDB can be used for one final test.** Files: `artifacts/dechazal/vitaldb/vitaldb_checks.md` and `vitaldb_records.csv`. A second run from the cached ECGs gave an identical CSV.
+
+| Check | Result | Limit |
+|---|---|---|
+| Label files that differ from PhysioNet's list | 0 | 0 |
+| Recordings dropped | 29 of 482 | at most 48 |
+| Median QRS peak | 0.78 mV | 0.66 to 3.04 mV (DS1) |
+| Patients with 20 or more V beats | 108 | at least 50 |
+| Largest patient share of V beats | 4.7% | at most 10% |
+
+- **Alignment:** in all 453 kept recordings, every part's best shift is within 2 samples (6 ms), and 0 in 373 of them. A whole-beat error is unlikely: no shift over 200 ms away reaches more than 85% of the best shift's QRS energy.
+- **Drops:** 12 recordings fail on the best shift, 10 on the median peak distance and 12 on missing ECG. Some fail two.
+- **What is left:** 444 patients, with 411,332 N, 25,939 S and 13,360 V beats outside AF and poor signal.
+- **Low amplitude:** the median passes near the bottom of DS1's range, and 166 of the 453 kept recordings are below DS1's lowest record. This may make the test harder.
+
+**To settle before the test,** in its own section and before any scoring:
+- The model, its threshold and the pass marks. Seed 43 was picked after seeing INCART, so its INCART results can't be quoted as proof, and the rule against adopting it has to be amended openly.
+- How AF beats are scored.
+- R-R intervals across noise. Noise segments have no beat labels, so an interval across one isn't a real R-R interval, and the beats beside it must be left out.
+
+## Final VitalDB test design
+
+Written on 2026-12-31 and committed before any model scored a VitalDB beat. Code: `scripts/final_vitaldb.py`. The user approved this second attempt.
+
+**The candidate.** Seed 43 of the recall-first runs (`final_mitbih/cv/bn_folded_seed43`), INT8, at threshold **0.30**. A pass makes it the final model.
+
+**How it was chosen, and what was amended.** Seed 42 was the fixed final model, and it failed on INCART. That result stands. Two things then changed after INCART was seen:
+- **The seed.** Seed 43 was the only one of three to meet both limits on INCART.
+- **The threshold rule.** The first rule stopped at 95% of V beats, which left most of the allowed false alarms unused. The new rule takes the lowest threshold that flags at most 10% of the normal beats in the pooled OOF scores of MIT-BIH. That gives 0.30.
+
+So seed 43's INCART results are part of how it was chosen and can't be quoted as evidence. The earlier rule against adopting it is amended to this: its INCART score can't make it final, but passing this test can.
+
+**Checks before the test** (MIT-BIH only, at 0.30): 2.3% of the final model's unused normal beats are flagged (limit 10%), and accuracy on training beats is 0.960 (minimum 0.90). Both pass. OOF at 0.30: V 96.8%, S 52.0%, normal 9.8%.
+
+**What is scored.** Every usable N, S and V beat outside AF in the 453 recordings that passed the label check: 405,582 N, 25,703 S and 13,063 V beats from 369 patients.
+- **Poor-signal beats** are left out, as marked by the dataset's authors.
+- **Breaks:** beats beside noise, beside a row without a beat label, or beside an interval under 0.2 s or over 3 s are left out, because their R-R features would be wrong.
+- **AF** (147,191 beats) is reported apart and doesn't decide. VitalDB labels its beats S and MIT-BIH labels them N, so they have no agreed class. This leaves out a known cause of false alarms, so a pass holds only outside AF.
+
+**Pass marks,** the same as on INCART and pooled over beats: at least 95% of V beats flagged and at most 10% of normal beats flagged. S beats, misses, precision, F1 and 95% intervals from resampling patients are reported and don't decide.
+
+**Rules.**
+- VitalDB is scored once. The script refuses a second run, uncommitted choices or changed model files.
+- The demo model at 0.25 is scored as a reference. It can't become final here. Seeds 42 and 44 aren't scored.
+- If the candidate fails, there is no final model, and no other seed or threshold is tried on VitalDB.
+
+**What a pass wouldn't show:** performance on everyday recordings, because these are surgical patients in segments that software picked as suspicious, or performance on the ESP32, which has to find the beats itself.

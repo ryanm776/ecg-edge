@@ -1,0 +1,27 @@
+{
+  "seed": 43,
+  "threshold": 0.3,
+  "oof": {
+    "V_flagged": 0.9681838267786125,
+    "S_flagged": 0.5196456086286595,
+    "N_flagged": 0.0979615473708594,
+    "false_alarms": 8458,
+    "missed_abnormal": 1463,
+    "precision": 0.48363858363858364,
+    "f1": 0.6149427517950709
+  },
+  "files": {
+    "model_int8.tflite": "2b4001a49800c0e9085e3e66f13712cc5150276ab0fba3c907f56ec87202f04e",
+    "rr_norm.json": "1220d606aa740279a3a57c9330fce33f70d6c722d3fdd22bba74fa6de1acdbea"
+  },
+  "unused_normal_rate": 0.023474278866729436,
+  "train_accuracy": 0.9603125,
+  "vitaldb_beats": {
+    "N": 405582,
+    "S": 25703,
+    "V": 13063
+  },
+  "vitaldb_patients": 369,
+  "vitaldb_af_beats": 147191,
+  "test_allowed": true
+}
