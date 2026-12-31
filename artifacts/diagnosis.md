@@ -28,6 +28,7 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 item 5 results:** normal beats in AF or flutter are flagged far more often in two of six patients (203, 222), mainly because of R-R timing. It stays a known limitation.
 - **Stage 2 item 6 design:** new patients from INCART at a fixed class mix, with a repeated-DS1 control. Approved before any code, signal download or run.
 - **Stage 2 item 6 results:** no detectable gain (INT8 OOF S PR-AUC 0.284 → 0.255 with INCART, 0.291 with DS1 repeated; V PR-AUC 0.931 → 0.946). item1 carries forward, and Stage 2 ends.
+- **Final-model procedure design:** a fixed training length for fold and final models, constant against decaying learning rate, and a check that catches a bad final model without DS2. Approved before any code or training.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -1791,3 +1792,98 @@ No databases, doses, percentages, caps or seeds are added after seeing a result.
 - Why INCART makes 203 worse was not investigated.
 
 **Stage 2 is finished.** The configuration carried forward is item1. Next is the final-model procedure ("Required before deployment"), then one DS2 evaluation, then firmware.
+
+## Final-model procedure design
+
+Written before any code or training. Status: approved on 2026-12-30, before either. In the code, the decay arm is called `cosine`.
+
+**The question.** How do we train the one model that goes on the device, so that its held-out results and its threshold can be trusted?
+
+**The problem.** Today the threshold is chosen on one kind of model and used on another:
+
+| | Fold models (they set the threshold) | Final model (it gets deployed) |
+|---|---|---|
+| Training length | Stops at the best epoch on the held-out patients, the same patients it is scored on | Fixed: the median of the folds' best epochs |
+| Model kept | The best epoch | Whatever the last epoch gives |
+
+So no cross-validation number describes a model made the way the final model is made.
+
+**Measured beforehand, on DS1 only and without training** (scratch scripts):
+- **The last epoch is partly luck.** In the logs of item 6's repeat runs (25 folds), the held-out loss at a late epoch is typically 1.56× that of the best epoch. It varies between neighboring late epochs with a std of 0.36 in log loss. Item1's own logs weren't kept, and repeat trains on twice the rows, so item1's numbers may differ.
+- **The known collapse is visible without DS2.** Training keeps only the first 600 normal beats per record. The table shows how often the final models flag the later, unused normal beats of the same patients (9,000 sampled, 201 left out; also 114 and 207 for step 1, whose features changed later):
+
+| Final models | Unused DS1 normal beats flagged | DS2 false positives (already on record) |
+|---|---|---|
+| step 1, seed 44 | **30.8%** | 12,917 |
+| step 1, seeds 42 / 43 | 0.2% / 0.4% | 96 / 300 |
+| item1, seeds 42–46 | 0.4–1.1% | 328–1,724 |
+
+- So seed 44 was a bad model, not only a threshold that didn't suit DS2's patients.
+- **The threshold carries over poorly to some patients, and training can't fix that.** With item1, a threshold chosen on four folds flags 3.8–18.2% of the normal beats in the fold with 203, 209 and 215. In the other folds it is at most 0.5%. The F1 of such thresholds is 0.748–0.860 over the seeds, against 0.823–0.860 for the pooled threshold.
+
+**Change 1: fold models are trained exactly like the final model.** Every model trains for the same fixed number of epochs, and the last epoch is kept. No held-out beat affects training. The pooled OOF scores then describe the deployed procedure, and the early-stopping bias is gone.
+- **The length is 17 epochs, for every fold, seed and arm.** It is the median of item1's 25 best epochs (3–33). It isn't tuned further. Those best epochs were chosen on held-out beats, so a small bias remains in this one number.
+
+**Change 2, tested: let the learning rate decay.** Two arms, seeds 42–46, item1's configuration:
+
+| Arm | Learning rate | Role |
+|---|---|---|
+| constant | 0.001 throughout, as now | Reference |
+| decay | 0.001 falling to 0 along a half cosine over the 17 epochs | Candidate |
+
+- Everything else is equal, so a difference comes from the schedule.
+- With decay the weights settle at the end, so the last epoch should depend less on luck. That is the expectation, not a measurement.
+
+**Decision.**
+- **Metric:** held-out data loss of the INT8 models: the training loss without L2, with probabilities clipped at half an INT8 step (1/512). Take the log per fold, then average the five folds, which gives one number per seed. The log keeps fold 0, whose loss is about ten times the others', from deciding alone.
+- **decay wins** if its mean is lower by more than the larger seed std of the two arms. Otherwise constant is used, the simpler choice.
+- **Floor for the chosen arm:** S and V PR-AUC must not fall below item1's by more than the pair's larger seed std (item1: S 0.284 ± 0.057, V 0.931 ± 0.019). If decay wins but fails the floor, constant is used if it passes. If neither passes, stop and report.
+- **What it can detect** (rough simulation from repeat's logs, validation loss with L2): a loss 20% lower is found about 51% of the time, 30% lower about 93%, and a false win happens about 1% of the time.
+
+**Checks on every final model, before DS2.** They use DS1 only. The limits are judgment calls, fixed now.
+
+| Check | Limit | Known values |
+|---|---|---|
+| Unused DS1 normal beats flagged at the OOF threshold | at most 3% | item1 0.4–1.1%, the collapsed model 30.8% |
+| Accuracy on its own training beats, inference mode | at least 0.90 | item1 0.960–0.970, item 4's failed models 0.208–0.775 |
+
+- These catch a broken model. They can't show that a model works on new patients.
+- If a final model of the chosen arm fails, stop and report. No reseeding and no retraining until one passes.
+
+**Which model is deployed: seed 42, fixed now.** Picking the best of five seeds by any score would be a choice made by luck. The other four show how much the procedure varies.
+
+**Threshold.** As now: the F1-optimal threshold on the pooled OOF INT8 scores of the same seed. The result also reports the F1 with thresholds chosen on the other four folds, the more honest estimate for new patients.
+
+**DS2 is evaluated once,** after the arm is chosen and the checks pass, for all five seeds. Seed 42 is the result for the device.
+- Until then the new runs don't score DS2 at all. The code needs an option for that, because `train_cv.py` always does it.
+- DS2 isn't fully unseen: earlier steps reported it for many models. It was never used for a choice, but the numbers were visible.
+- Whatever DS2 shows, nothing is retuned afterwards.
+
+**Alternatives left out:**
+
+| Alternative | Why not |
+|---|---|
+| Nested validation (inner patient split picks the epoch) | Removes the bias in the folds, but the final model would still end on a blind epoch, or give up patients for early stopping |
+| Averaging several models on the device | Five times the flash and inference time |
+| Averaging the weights of the last epochs | Needs BatchNorm statistics recomputed, the part that failed in item 4. More code than a schedule |
+
+**Implementation.**
+- `scripts/train_cv.py`: `--fixed-epochs N` (no validation data, no early stopping, fold and final models alike), `--lr-schedule {constant,cosine}` and `--no-ds2`. The first two go into `run_config` and `DEFAULT_CONFIG`. The defaults keep today's behavior.
+- One new script for the decision table and the final-model checks, and one that runs the DS2 evaluation from saved models. Outputs go to `artifacts/dechazal/final/`.
+
+**Tests.**
+- With `--fixed-epochs`, changing the held-out beats doesn't change a fold model's weights.
+- With `--no-ds2`, DS2 is never loaded. The DS2 script refuses to run without a recorded decision and passed checks.
+- The cosine schedule starts at 0.001 and ends at 0.
+- Without the new options, the training call is unchanged.
+- The unused-normal check leaves out every beat used in training, and fails on a model that flags everything.
+- The fast and slow suites pass before any training.
+
+**Run procedure, after approval.**
+1. Write the code and tests, and run both suites.
+2. Train both arms, one model at a time, with one process per seed. Estimate: about 2 hours, from about 100 epochs per seed and arm.
+3. Check every run's configuration, R-R statistics and OOF pool before reading a score.
+4. Apply the decision and the final-model checks. Report before touching DS2.
+5. After a go-ahead: the DS2 evaluation, then the report. Firmware is a separate step.
+
+No arms, epoch counts, seeds or limits are added or changed after seeing a result.

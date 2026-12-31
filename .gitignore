@@ -26,3 +26,4 @@ data/
 
 # Stage 2 CV runs (artifacts/dechazal/stage2/<step>/cv/); the tables beside them are committed
 artifacts/dechazal/stage2/*/cv/
+artifacts/dechazal/final/*/cv/

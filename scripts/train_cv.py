@@ -23,6 +23,10 @@ held-out or DS2 beats. `--pooling gap` replaces Flatten with global average pool
 beats again with new jitter, `incart` adds beats of INCART patients. R-R statistics and INT8 calibration still use
 only the DS1 part, and the held-out folds, the OOF pool and DS2 don't change. One artifacts dir holds one
 configuration.
+
+Final-model procedure (diagnosis.md, "Final-model procedure design"): `--fixed-epochs N` trains fold and final models
+alike for N epochs and keeps the last one, so no held-out beat affects training. `--lr-schedule cosine` then lets the
+learning rate fall to 0 over those epochs. `--no-ds2` never loads DS2: no DS2 scores, and no cv_comparison tables.
 Writes <artifacts-dir>/cv/<variant>_seed<S>/ per seed and <artifacts-dir>/cv_comparison.{csv,md} plus
 cv_comparison_seeds.csv over all runs found there. In the tables, `int8_val`/`float_val` and `val_f1` refer
 to the pooled out-of-fold predictions, which play the role of validation.
@@ -32,6 +36,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import math
 import os
 import sys
 import time
@@ -67,9 +72,9 @@ LOSS_WEIGHTS = {
 # S-heavy weighted val loss over the patients it is then scored on (diagnosis.md, "Step 2b design").
 UNWEIGHTED_MONITOR = {"balanced"}
 # The configuration of runs written before --classes / --loss-weights / --rr-lookback / --normalize-rr /
-# --pooling / --extra-train existed.
+# --pooling / --extra-train / --fixed-epochs / --lr-schedule existed.
 DEFAULT_CONFIG = {"classes": "binary", "loss_weights": "matched", "rr_lookback": RR_LOOKBACK, "normalize_rr": False,
-                  "pooling": "flatten", "extra_train": "none"}
+                  "pooling": "flatten", "extra_train": "none", "fixed_epochs": None, "lr_schedule": "constant"}
 CV_COLUMNS = [
     "run", "variant", "calib_samples", "seed", "final_epochs", "model", "threshold_from", "threshold", "val_f1",
     "test_precision", "test_recall", "test_f1", "tp", "fp", "fn", "se_V", "pp_V", "se_S", "pp_S", "S_as_V", "V_as_S",
@@ -127,6 +132,11 @@ def parse_args():
     parser.add_argument("--artifacts-dir", default=os.path.join("artifacts", "dechazal"))
     parser.add_argument("--data-dir", default="data")
     parser.add_argument("--epochs", type=int, default=100, help="Max epochs per fold (early stopping on the fold).")
+    parser.add_argument("--fixed-epochs", type=int, default=None,
+                        help="Train every fold and final model for exactly this many epochs, without early stopping.")
+    parser.add_argument("--lr-schedule", choices=["constant", "cosine"], default="constant",
+                        help="cosine: from the learning rate to 0 over --fixed-epochs.")
+    parser.add_argument("--no-ds2", action="store_true", help="Never load or score DS2.")
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--calib-samples", type=int, default=100)
     parser.add_argument("--max-normal-per-record-train", type=int, default=600)
@@ -146,6 +156,12 @@ def parse_args():
         parser.error(f"--loss-weights {args.loss_weights} needs --classes nsv")
     if args.extra_train != "none" and args.classes != "nsv":
         parser.error("--extra-train needs --classes nsv")
+    if args.fixed_epochs is not None and args.fixed_epochs < 1:
+        parser.error("--fixed-epochs must be at least 1")
+    if args.lr_schedule != "constant" and args.fixed_epochs is None:
+        parser.error(f"--lr-schedule {args.lr_schedule} needs --fixed-epochs")
+    if args.no_ds2 and args.aggregate_only:
+        parser.error("--aggregate-only rebuilds the DS2 tables, so it can't go with --no-ds2")
     existing = [run_dir(args, s) for s in args.seeds if os.path.exists(os.path.join(run_dir(args, s), "folds.json"))]
     if existing and not args.aggregate_only and not args.overwrite:
         parser.error(f"runs already exist: {existing}; pass a new --artifacts-dir or --overwrite")
@@ -158,7 +174,8 @@ def parse_args():
 
 def run_config(args):
     return {"classes": args.classes, "loss_weights": args.loss_weights, "rr_lookback": args.rr_lookback,
-            "normalize_rr": args.normalize_rr, "pooling": args.pooling, "extra_train": args.extra_train}
+            "normalize_rr": args.normalize_rr, "pooling": args.pooling, "extra_train": args.extra_train,
+            "fixed_epochs": args.fixed_epochs, "lr_schedule": args.lr_schedule}
 
 
 def existing_configs(artifacts_dir):
@@ -179,7 +196,9 @@ def row_label(args):
     label += "" if args.rr_lookback == RR_LOOKBACK else f"+rr{args.rr_lookback}"
     label += "+rr_norm" if args.normalize_rr else ""
     label += "" if args.pooling == "flatten" else f"+{args.pooling}"
-    return label + ("" if args.extra_train == "none" else f"+{args.extra_train}")
+    label += "" if args.extra_train == "none" else f"+{args.extra_train}"
+    label += "" if args.fixed_epochs is None else f"+ep{args.fixed_epochs}"
+    return label + ("" if args.lr_schedule == "constant" else f"+{args.lr_schedule}")
 
 
 def loss_weights(args, fit_labels):
@@ -204,7 +223,16 @@ def monitor_loss(args, ecg_model):
     return None
 
 
+def learning_rate(args, n_rows, tf):
+    """What Adam gets for a model trained on `n_rows` rows: the constant rate, or its cosine decay to 0."""
+    if args.lr_schedule == "constant":
+        return LEARNING_RATE
+    return tf.keras.optimizers.schedules.CosineDecay(LEARNING_RATE, args.fixed_epochs * math.ceil(n_rows / args.batch_size))
+
+
 def early_stopping_monitor(args):
+    if args.fixed_epochs is not None:
+        return None
     return "unweighted_val_loss" if args.loss_weights in UNWEIGHTED_MONITOR else "val_loss"
 
 
@@ -278,11 +306,15 @@ def run_dir(args, seed):
 
 def fold_report(k, records, best_epoch, y_ho, symbols_ho, oof_int8, y_test, test_int8, threshold, evaluate):
     """folds.json entry: the fold's own OOF metrics at the pooled threshold, and the fold model's DS2
-    metrics (diagnostic only: shows fold-to-fold spread and whether the final model is in line)."""
+    metrics (diagnostic only: shows fold-to-fold spread and whether the final model is in line; None with --no-ds2)."""
     oof, _ = evaluate.evaluate_predictions(y_ho, oof_int8, np.zeros(len(y_ho)), threshold)
     by_type = type_recall(y_ho, symbols_ho, oof_int8, threshold)
-    ds2, _ = evaluate.evaluate_predictions(y_test, test_int8, np.zeros(len(y_test)), threshold)
-    (_, ds2_fp), (ds2_fn, _) = ds2["confusion_matrix"]
+    diagnostic = None
+    if test_int8 is not None:
+        ds2, _ = evaluate.evaluate_predictions(y_test, test_int8, np.zeros(len(y_test)), threshold)
+        (_, ds2_fp), (ds2_fn, _) = ds2["confusion_matrix"]
+        diagnostic = {"pr_auc": evaluate.ranking_metrics(y_test, test_int8)["pr_auc"], "f1": ds2["f1"],
+                      "fp": ds2_fp, "fn": ds2_fn}
     return {
         "fold": k,
         "records": list(records),
@@ -295,18 +327,13 @@ def fold_report(k, records, best_epoch, y_ho, symbols_ho, oof_int8, y_test, test
             "recall_ventricular": by_type["ventricular"][2],
             "recall_supraventricular": by_type["supraventricular"][2],
         },
-        "ds2_int8_diagnostic": {
-            "pr_auc": evaluate.ranking_metrics(y_test, test_int8)["pr_auc"],
-            "f1": ds2["f1"],
-            "fp": ds2_fp,
-            "fn": ds2_fn,
-        },
+        "ds2_int8_diagnostic": diagnostic,
     }
 
 
 def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, cv):
     X_ev_spec, X_ev_rr, y_ev, rec_ev, sym_ev = ds1_eval
-    X_te_spec, X_te_rr, y_te, rec_te, sym_te = ds2
+    y_te = None if ds2 is None else ds2[2]
     out_dir = run_dir(args, seed)
     os.makedirs(os.path.join(out_dir, "folds"), exist_ok=True)
 
@@ -339,12 +366,13 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
         fold_losses.append(loss_record(args, fit_tr[tr], weights))
         rr_norm, rr = rr_normalizer(args, X_tr_rr[tr])
         fold_rr_norms.append(rr_norm)
-        rr_tr, rr_ho, rr_te = rr(X_tr_rr[tr]), rr(X_ev_rr[ho]), rr(X_te_rr)
+        rr_tr, rr_ho = rr(X_tr_rr[tr]), rr(X_ev_rr[ho])
         x_fit, y_fit, extra_record = add_extra(extra_for(k, tr), X_tr_spec[tr], rr_tr, fit_tr[tr], rr)
         fold_extras.append(extra_record)
         best_epochs.append(train.fit_model(
             m, tf, ecg_model, x_fit, y_fit,
-            ([X_ev_spec[ho], rr_ho], fit_ev[ho]), LEARNING_RATE, args.epochs, args.batch_size,
+            ([X_ev_spec[ho], rr_ho], fit_ev[ho]) if args.fixed_epochs is None else None,
+            learning_rate(args, len(y_fit), tf), args.fixed_epochs or args.epochs, args.batch_size,
             loss=make_loss(args, ecg_model, weights), monitor_loss=stop_on,
         ))
         tflite_path = os.path.join(out_dir, "folds", f"fold{k}_int8.tflite")
@@ -353,7 +381,8 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
                                                   num_samples=args.calib_samples, seed=seed))
         oof_float.append(_squeeze(m.predict([X_ev_spec[ho], rr_ho])))
         oof_int8.append(evaluate.predict_tflite(tflite_path, X_ev_spec[ho], rr_ho))
-        test_int8_by_fold.append(evaluate.abnormal_score(evaluate.predict_tflite(tflite_path, X_te_spec, rr_te)))
+        test_int8_by_fold.append(None if ds2 is None else evaluate.abnormal_score(
+            evaluate.predict_tflite(tflite_path, ds2[0], rr(ds2[1]))))
 
     probs_float, covered = cv.pool_oof(oof_float, held_out_masks)
     probs_int8, _ = cv.pool_oof(oof_int8, held_out_masks)
@@ -382,10 +411,10 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     final_weights = loss_weights(args, fit_tr)
     final_loss = loss_record(args, fit_tr, final_weights)
     final_rr_norm, rr = rr_normalizer(args, X_tr_rr)
-    rr_tr, rr_te = rr(X_tr_rr), rr(X_te_rr)
+    rr_tr = rr(X_tr_rr)
     x_fit, y_fit, final_extra = add_extra(
         extra_for(len(train.CV_FOLDS), np.ones(len(fit_tr), dtype=bool)), X_tr_spec, rr_tr, fit_tr, rr)
-    train.fit_model(model, tf, ecg_model, x_fit, y_fit, None, LEARNING_RATE, n_epochs,
+    train.fit_model(model, tf, ecg_model, x_fit, y_fit, None, learning_rate(args, len(y_fit), tf), n_epochs,
                     args.batch_size, loss=make_loss(args, ecg_model, final_weights))
     model.save(os.path.join(out_dir, "ecg_multiscale_model.keras"))
     tflite_bytes = export.convert_to_int8_tflite(model, X_tr_spec, rr_tr,
@@ -394,17 +423,21 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     with open(tflite_path, "wb") as f:
         f.write(tflite_bytes)
 
-    test_probs = {"float": _squeeze(model.predict([X_te_spec, rr_te])),
-                  "int8": evaluate.predict_tflite(tflite_path, X_te_spec, rr_te)}
-    test_float, test_int8 = (evaluate.abnormal_score(test_probs[m]) for m in ("float", "int8"))
     oof = SimpleNamespace(y=y_oof, record_ids=rec_oof, symbols=sym_oof, float=pooled_float, int8=pooled_int8,
                           probs={"float": probs_float, "int8": probs_int8},
                           threshold=threshold, sweep=sweep, float_threshold=float_threshold, float_sweep=float_sweep)
-    # DS2 as the final model sees it (normalized R-R inputs with --normalize-rr).
-    ds2_final = (X_te_spec, rr_te, y_te, rec_te, sym_te)
-    write_outputs(args, seed, out_dir, n_epochs, best_epochs, folds, oof, ds2_final, test_float, test_int8,
-                  tflite_bytes, tflite_path, evaluate, final_loss, final_rr_norm,
-                  test_class_probs=test_probs if multiclass else None, final_extra=final_extra)
+    ds2_metrics = {}
+    if ds2 is not None:
+        # DS2 as the final model sees it (normalized R-R inputs with --normalize-rr).
+        X_te_spec, X_te_rr, _, rec_te, sym_te = ds2
+        rr_te = rr(X_te_rr)
+        test_probs = {"float": _squeeze(model.predict([X_te_spec, rr_te])),
+                      "int8": evaluate.predict_tflite(tflite_path, X_te_spec, rr_te)}
+        ds2_metrics = write_ds2_outputs(
+            args, seed, out_dir, n_epochs, oof, (X_te_spec, rr_te, y_te, rec_te, sym_te), test_probs,
+            len(tflite_bytes) / 1024, tflite_path, evaluate)
+    write_outputs(args, out_dir, n_epochs, best_epochs, folds, oof, len(tflite_bytes) / 1024, evaluate,
+                  final_loss, final_rr_norm, final_extra, ds2_metrics)
 
 
 def _squeeze(probs):
@@ -413,14 +446,12 @@ def _squeeze(probs):
     return probs[:, 0] if probs.ndim == 2 and probs.shape[1] == 1 else probs
 
 
-def write_outputs(args, seed, out_dir, n_epochs, best_epochs, folds, oof, ds2, test_float, test_int8,
-                  tflite_bytes, tflite_path, evaluate, final_loss, final_rr_norm, test_class_probs=None, final_extra=None):
-    """`final_loss`: loss_record of the final model's loss; each fold's is in its folds.json entry. `final_rr_norm`:
-    the final model's R-R statistics (None without --normalize-rr); each fold's are in folds.json. `ds2` holds the
-    R-R inputs as the final model sees them. `final_extra`: the class counts --extra-train added to the final model's
-    training view."""
+def write_ds2_outputs(args, seed, out_dir, n_epochs, oof, ds2, test_probs, model_size_kb, tflite_path, evaluate):
+    """The final model's DS2 files (per_record_metrics.csv, comparison_rows.csv); returns its metrics.json entries.
+    `ds2` holds the R-R inputs as the final model sees them."""
     X_te_spec, X_te_rr, y_te, rec_te, sym_te = ds2
-    threshold, float_threshold, sweep = oof.threshold, oof.float_threshold, oof.sweep
+    test_float, test_int8 = (evaluate.abnormal_score(test_probs[m]) for m in ("float", "int8"))
+    threshold, float_threshold = oof.threshold, oof.float_threshold
     float_overall, float_per_record = evaluate.evaluate_predictions(y_te, test_float, rec_te, threshold)
     float_own, _ = evaluate.evaluate_predictions(y_te, test_float, rec_te, float_threshold)
     int8_overall, int8_per_record = evaluate.evaluate_predictions(y_te, test_int8, rec_te, threshold)
@@ -429,10 +460,37 @@ def write_outputs(args, seed, out_dir, n_epochs, best_epochs, folds, oof, ds2, t
     def excl(probs, t):
         return evaluate.evaluate_predictions(y_te[keep], probs[keep], rec_te[keep], t)[0]
 
-    model_size_kb = len(tflite_bytes) / 1024
     levels_idx = np.random.default_rng(seed).permutation(len(y_te))[:train.LEVELS_SAMPLE_SIZE]
     levels, levels_tensor = evaluate.min_int8_levels(tflite_path, X_te_spec[levels_idx], X_te_rr[levels_idx])
 
+    pd.concat([float_per_record.assign(model="float"), int8_per_record.assign(model="int8")],
+              ignore_index=True).to_csv(os.path.join(out_dir, "per_record_metrics.csv"), index=False)
+    row_args = SimpleNamespace(variant=args.variant, calib_samples=args.calib_samples,
+                               target_recall=args.target_recall, seed=seed)
+    preds = {"float": (oof.float, oof.float_sweep, test_float), "int8": (oof.int8, oof.sweep, test_int8)}
+    train.comparison_rows(
+        row_label(args), row_args, oof.y, y_te, rec_te, sym_te, preds, threshold, float_threshold,
+        model_size_kb, levels, evaluate, class_probs=test_probs if args.classes == "nsv" else None,
+    ).assign(final_epochs=n_epochs).to_csv(os.path.join(out_dir, "comparison_rows.csv"), index=False)
+    return {
+        "min_int8_levels": levels,
+        "min_int8_levels_tensor": levels_tensor,
+        "float": float_overall,
+        "float_own_threshold": float_own,
+        "int8": int8_overall,
+        f"float_excl_{train.OVERLAP_RECORD}": excl(test_float, threshold),
+        f"float_own_threshold_excl_{train.OVERLAP_RECORD}": excl(test_float, float_threshold),
+        f"int8_excl_{train.OVERLAP_RECORD}": excl(test_int8, threshold),
+    }
+
+
+def write_outputs(args, out_dir, n_epochs, best_epochs, folds, oof, model_size_kb, evaluate, final_loss, final_rr_norm,
+                  final_extra, ds2_metrics):
+    """`final_loss`: loss_record of the final model's loss; each fold's is in its folds.json entry. `final_rr_norm`:
+    the final model's R-R statistics (None without --normalize-rr); each fold's are in folds.json. `final_extra`: the
+    class counts --extra-train added to the final model's training view. `ds2_metrics`: write_ds2_outputs' result, or
+    {} with --no-ds2."""
+    threshold, float_threshold, sweep = oof.threshold, oof.float_threshold, oof.sweep
     with open(os.path.join(out_dir, "threshold.json"), "w") as f:
         json.dump({
             "threshold": threshold,
@@ -460,27 +518,11 @@ def write_outputs(args, seed, out_dir, n_epochs, best_epochs, folds, oof, ds2, t
             "calib_samples": args.calib_samples,
             "final_epochs": n_epochs,
             "model_size_kb": model_size_kb,
-            "min_int8_levels": levels,
-            "min_int8_levels_tensor": levels_tensor,
-            "float": float_overall,
-            "float_own_threshold": float_own,
-            "int8": int8_overall,
-            f"float_excl_{train.OVERLAP_RECORD}": excl(test_float, threshold),
-            f"float_own_threshold_excl_{train.OVERLAP_RECORD}": excl(test_float, float_threshold),
-            f"int8_excl_{train.OVERLAP_RECORD}": excl(test_int8, threshold),
+            **ds2_metrics,
         }, f, indent=2)
-    pd.concat([float_per_record.assign(model="float"), int8_per_record.assign(model="int8")],
-              ignore_index=True).to_csv(os.path.join(out_dir, "per_record_metrics.csv"), index=False)
-
-    preds = {"float": (oof.float, oof.float_sweep, test_float), "int8": (oof.int8, sweep, test_int8)}
-    row_args = SimpleNamespace(variant=args.variant, calib_samples=args.calib_samples,
-                               target_recall=args.target_recall, seed=seed)
-    train.comparison_rows(
-        row_label(args), row_args, oof.y, y_te, rec_te, sym_te, preds, threshold, float_threshold,
-        model_size_kb, levels, evaluate, class_probs=test_class_probs,
-    ).assign(final_epochs=n_epochs).to_csv(os.path.join(out_dir, "comparison_rows.csv"), index=False)
     train.val_per_record_rows(
-        oof.y, oof.record_ids, preds, threshold, float_threshold, evaluate,
+        oof.y, oof.record_ids, {"float": (oof.float, oof.float_sweep, None), "int8": (oof.int8, sweep, None)},
+        threshold, float_threshold, evaluate,
     ).to_csv(os.path.join(out_dir, "oof_per_record_metrics.csv"), index=False)
     # `float` / `int8` are abnormal scores; an N/S/V run also saves the (n, 3) probabilities, columns NSV_CLASSES.
     class_probs = {}
@@ -502,13 +544,15 @@ def main():
         # Evaluation views are seed-independent: uncapped, unaugmented.
         ds1_eval = data.build_dataset(train.DS1_RECORDS, args.data_dir, max_normal_per_record=None,
                                       augment=False, return_symbols=True, rr_lookback=args.rr_lookback)
-        ds2 = data.build_dataset(train.DS2_RECORDS, args.data_dir, max_normal_per_record=None,
-                                 augment=False, return_symbols=True, rr_lookback=args.rr_lookback)
+        ds2 = None if args.no_ds2 else data.build_dataset(
+            train.DS2_RECORDS, args.data_dir, max_normal_per_record=None, augment=False, return_symbols=True,
+            rr_lookback=args.rr_lookback)
         for seed in args.seeds:
             start = time.monotonic()
             run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, cv)
             print(f"=== seed {seed} finished in {(time.monotonic() - start) / 60:.1f} min ===", flush=True)
-    compare_variants.aggregate(args.artifacts_dir, CV_TABLE)
+    if not args.no_ds2:
+        compare_variants.aggregate(args.artifacts_dir, CV_TABLE)
 
 
 if __name__ == "__main__":
