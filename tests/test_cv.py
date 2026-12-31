@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ecg.cv import draw_evenly, final_epochs, fold_masks, pool_oof
+from ecg.cv import draw_evenly, final_epochs, fold_masks, pool_oof, stop_fold
 from ecg.evaluate import abnormal_score, select_threshold
 
 RECORD_IDS = np.array(["a", "a", "b", "c", "c", "c", "201", "d", "201"], dtype=object)
@@ -117,3 +117,9 @@ def test_draw_evenly_is_repeatable_and_random():
 def test_draw_evenly_rejects_a_class_with_too_few_beats():
     with pytest.raises(ValueError, match="class 1"):
         draw_evenly([0, 0, 1], ["a", "a", "b"], [1, 2], np.random.default_rng(0))
+
+
+def test_every_fold_is_the_stop_group_once_and_never_the_scored_one():
+    stops = [stop_fold(k, 5) for k in range(5)]
+    assert sorted(stops) == list(range(5)) and all(s != k for k, s in enumerate(stops))
+    assert stop_fold(5, 5) == 4

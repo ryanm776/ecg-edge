@@ -66,8 +66,8 @@ def load_run(run):
 def run_problems(run, item1, arm):
     """What differs from the design in one run, compared with item1's run of the same seed."""
     metrics, folds = run["metrics"], run["folds"]
-    problems = [f"{k} is {metrics.get(k)!r}, not {v!r}" for k, v in {**CONFIG, "lr_schedule": arm}.items()
-                if metrics.get(k) != v]
+    problems = [f"{k} is {metrics.get(k, DEFAULT_CONFIG[k])!r}, not {v!r}"
+                for k, v in {**CONFIG, "lr_schedule": arm}.items() if metrics.get(k, DEFAULT_CONFIG[k]) != v]
     if "int8" in metrics or any(f["ds2_int8_diagnostic"] is not None for f in folds["folds"]):
         problems.append("DS2 was scored")
     if metrics["rr_norm"] != item1["metrics"]["rr_norm"] or (
@@ -151,31 +151,37 @@ def final_model_row(probs_unused, probs_train, labels_train, threshold):
             "passed": rate <= MAX_UNUSED_NORMAL_RATE and accuracy >= MIN_TRAIN_ACCURACY}
 
 
-def check_final_models(args):
+def check_final_models(data_dir, runs, stop_records=()):
+    """final_model_row of every final model in `runs`, {(arm, seed): run dir}. The models never trained on
+    `stop_records`; their normal beats are reported as `stop_normal_rate` and don't count for the check."""
     from ecg import data
-    from ecg.evaluate import predict_tflite
+    from ecg.evaluate import abnormal_score, predict_tflite
 
     kwargs = {"augment": False, "return_symbols": True}
-    X_spec, X_rr, y, records, symbols = data.build_dataset(DS1_RECORDS, args.data_dir, **kwargs)
+    X_spec, X_rr, y, records, symbols = data.build_dataset(DS1_RECORDS, data_dir, **kwargs)
     unused = unused_normals(records, y)
-    capped_rr = data.build_dataset(DS1_RECORDS, args.data_dir, max_normal_per_record=NORMAL_CAP, **kwargs)[1]
+    capped_rr = data.build_dataset(DS1_RECORDS, data_dir, max_normal_per_record=NORMAL_CAP, **kwargs)[1]
     if not np.array_equal(X_rr[~unused], capped_rr):
         raise AssertionError("the beats taken as used are not the training view's")
-    scored = unused & ~np.isin(records, CV_ALWAYS_TRAIN)
-    trained = np.random.default_rng(0).choice(np.flatnonzero(~unused), min(TRAIN_BEATS_SCORED, (~unused).sum()),
-                                              replace=False)
+    stopped_on = np.isin(records, list(stop_records))
+    scored, used = unused & ~stopped_on & ~np.isin(records, CV_ALWAYS_TRAIN), ~unused & ~stopped_on
+    trained = np.random.default_rng(0).choice(np.flatnonzero(used), min(TRAIN_BEATS_SCORED, used.sum()), replace=False)
     labels = nsv_labels(symbols)
     rows = []
-    for arm in (REFERENCE, CANDIDATE):
-        for seed in args.seeds:
-            run = os.path.join(args.final_dir, arm, "cv", f"bn_folded_seed{seed}")
-            with open(os.path.join(run, "rr_norm.json")) as f:
-                norm = json.load(f)
-            with open(os.path.join(run, "threshold.json")) as f:
-                threshold = json.load(f)["threshold"]
-            probs = [predict_tflite(os.path.join(run, "model_int8.tflite"), X_spec[m],
-                                    apply_rr_normalizer(X_rr[m], norm["mean"], norm["std"])) for m in (scored, trained)]
-            rows.append({"arm": arm, "seed": seed, **final_model_row(*probs, labels[trained], threshold)})
+    for (arm, seed), run in runs.items():
+        with open(os.path.join(run, "rr_norm.json")) as f:
+            norm = json.load(f)
+        with open(os.path.join(run, "threshold.json")) as f:
+            threshold = json.load(f)["threshold"]
+
+        def predict(beats):
+            return predict_tflite(os.path.join(run, "model_int8.tflite"), X_spec[beats],
+                                  apply_rr_normalizer(X_rr[beats], norm["mean"], norm["std"]))
+
+        row = {"arm": arm, "seed": seed, **final_model_row(predict(scored), predict(trained), labels[trained], threshold)}
+        if stop_records:
+            row["stop_normal_rate"] = float((abnormal_score(predict(stopped_on & (y == 0))) > threshold).mean())
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -192,7 +198,8 @@ def main():
     rows = pd.DataFrame([{"arm": arm, "seed": s, **oof_row(run["oof"], run["folds"]["threshold"])}
                          for (arm, s), run in {**{("item1", s): r for s, r in item1.items()}, **runs}.items()])
     chosen, comparison = choose_arm(rows)
-    final = check_final_models(args)
+    final = check_final_models(args.data_dir, {(arm, s): os.path.join(args.final_dir, arm, "cv", f"bn_folded_seed{s}")
+                                               for arm, s in runs})
     passed = chosen is not None and bool(final.loc[final["arm"] == chosen, "passed"].all())
 
     summary = rows.drop(columns="seed").groupby("arm", sort=False).agg(["mean", "std"])

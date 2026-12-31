@@ -1,0 +1,11 @@
+{
+  "arm": "separate",
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46
+  ],
+  "final_models_passed": true
+}
