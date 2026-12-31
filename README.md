@@ -4,10 +4,25 @@ A small 2D CNN that classifies MIT-BIH [4, 5] heartbeats on an ESP32-S3. It take
 a spectrogram and five R-R timing features, and is trained with focal loss [3]. The model is quantized
 to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite Micro [2].
 
-> **Status.** The demo model is chosen and tested on the de Chazal test set [10]. It isn't on the device
-> yet. The experiment log, with every result, is [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
+> **Status.** The final model passed its test. Neither it nor the demo model is on the device yet. The experiment log, with every result, is [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
 
-**Test results** (INT8, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
+**Final model** (INT8, trained on MIT-BIH and part of VitalDB [12, 13], tested once on 177 other VitalDB patients):
+
+| | Final model | Limit set beforehand |
+|---|---|---|
+| Ventricular (V) beats flagged abnormal, of 5,561 | 99.9% | at least 90% |
+| Supraventricular (S) beats flagged abnormal, of 6,909 | 94.9% | at least 80% |
+| Normal beats flagged (false alarms), of 157,035 | 12.1% | at most 15% |
+
+- **These numbers leave out atrial fibrillation (AF) and 1,994 S beats of slow, regular rhythms,** which the model
+  mostly misses. With those S beats it flags 75.5% of S beats. In AF it flags 78% of the beats that aren't V.
+- About 6 in 10 alerts are false. False alarms are uneven: 3.5% for the median patient, over 15% for a quarter of them.
+- The test patients weren't used for training or tuning, but they come from the same hospital as part of the training
+  data. Earlier models had been scored on them, and those overall results influenced the design.
+- This is the third final-model attempt. The first two failed their tests (below).
+- The model, its input statistics and its threshold are in `artifacts/dechazal/combined/final_model/`.
+
+**Demo model test results** (INT8, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
 
 | | Demo model, threshold 0.25 | Same model, original threshold 0.70 | Previous demo model |
 |---|---|---|---|
@@ -30,7 +45,7 @@ to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite
   V beats, 97.2% of S beats and 12.2% of normal beats. False alarms vary widely between patients.
 - A model trained on all of MIT-BIH was meant to replace it, but failed its INCART test: it flags 91.7% of V beats,
   and the rule set beforehand needed 95%.
-- **A second candidate also failed, so there is no final model.** Another seed of that model, picked after seeing the
+- **A second candidate also failed, so neither became the final model.** Another seed of that model, picked after seeing the
   INCART results, was tested once on 369 surgical patients (VitalDB [12, 13]) and flags 92.3% of V beats. The demo model
   flags 94.2% of V beats, 54.0% of S beats and 1.4% of normal beats there. Atrial fibrillation is left out of these
   numbers, because the two databases label it differently.

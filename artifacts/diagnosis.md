@@ -2447,3 +2447,51 @@ MIT-BIH fold 3 is held out and only reported. INCART isn't used at all, because 
 **What the result can support.** "Patients this model never trained on or was tuned on, from a database whose earlier pooled results influenced the design." It isn't external validation: training and test patients come from the same hospital, in segments that software picked as suspicious.
 
 **Amendment, before any model had finished training and before any test patient was scored.** The code was rehearsed with a throwaway one-epoch model, with the stop patients in place of the test patients. A threshold set at 10% on the 68 select patients flagged 18% of the stop patients' normal beats, and 22% for the demo model. A few patients can move the rate that much. So the threshold is now set on the stop and select patients together (108 patients), at the same 10%. The choice between models still uses the select patients only, because the new models' epochs were chosen on the stop patients.
+
+## Combined-data model results
+
+Run on 2026-12-31. The design (`1ae7e6a`), its amendment (`314c182`) and the chosen model with its threshold (`62061ab`) were committed before the test. **Seed 43 at threshold 0.117 meets the required and the strict marks, so it is the final model.** Files: `artifacts/dechazal/combined/`. The model itself is in `final_model/`, in git. A separate recount from the saved scores gives the same counts, and no test patient is in another part.
+
+**Selection** (68 select patients, all thresholds set at 10% false alarms on the 108 stop and select patients):
+
+| | Best epoch | Threshold | V flagged | S flagged | Normal flagged | Missed |
+|---|---|---|---|---|---|---|
+| Seed 42 | 1 | 0.195 | 99.5% | 95.8% | 6.5% | 131 |
+| **Seed 43** | 15 | 0.117 | 99.6% | 97.3% | 8.6% | **86** |
+| Seed 44 | 7 | 0.203 | 98.9% | 91.7% | 6.8% | 261 |
+| Demo model, new threshold | | 0.043 | 99.1% | 90.1% | 5.7% | 303 |
+
+**The test** (INT8, 177 patients: 157,035 N, 6,909 S and 5,561 V deciding beats). Brackets are 95% intervals from resampling patients.
+
+| | Required | Strict | **Final model** | Demo model, new threshold |
+|---|---|---|---|---|
+| V beats flagged | 90% | 95% | **99.9%** [99.7, 100.0] | 99.6% [99.3, 99.8] |
+| S beats flagged | 80% | 85% | **94.9%** [90.5, 98.0] | 90.4% [84.3, 95.1] |
+| Normal beats flagged | at most 15% | at most 15% | **12.1%** [8.6, 16.2] | 12.6% [9.1, 16.9] |
+| Abnormal beats missed (of 12,470) | | | **357** | 688 |
+| Precision | | | 0.388 | 0.373 |
+| Accuracy | | | 88.5% | 87.9% |
+
+- **It misses fewer beats than the demo model at the same threshold rule.** The difference in the share missed is 1.2 to 4.4 percentage points (95% interval).
+- **Most of the gain over the earlier VitalDB test comes from the threshold, not the training.** The demo model, not retrained, also meets both sets of marks at its new threshold.
+
+**Reported apart (not part of the decision):**
+
+| Flagged | Final model | Demo model, new threshold |
+|---|---|---|
+| All S beats outside AF, with the left-out ones (8,903) | 75.5% | 71.2% |
+| The left-out S beats: SND or AVB, not early (1,994) | 8.2% | 4.7% |
+| Early S beats | 99.7% | 99.0% |
+| S beats in SVTA | 97.1% | 91.0% |
+| V beats in AF | 100.0% | 96.8% |
+| Other beats in AF | 78.4% | 51.8% |
+
+**Weaknesses.**
+- **Slow, regular S rhythms are missed.** Counting them, the final model misses 2,188 of 14,464 abnormal beats outside AF.
+- **In AF it flags most beats,** more than the demo model does.
+- **About 6 in 10 alerts are false,** outside AF. False alarms are uneven: the median patient has 3.5%, 35 of 141 patients have over 15%, and five patients cause 34% of them. The upper end of the interval is above the 15% limit.
+- **On MIT-BIH fold 3** (held out, nine records) it flags 99.9% of V, 99.4% of S and 14.1% of normal beats.
+- Seeds still vary, and the stopping loss was noisy.
+- What the result supports is limited to what the design says: new patients from the same hospital, and not external validation. It was measured with labelled beat positions, not with the device's own beat detection.
+
+**These 177 patients are now used up as a test set.**

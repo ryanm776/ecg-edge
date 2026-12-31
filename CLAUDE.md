@@ -75,9 +75,13 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 **Recall-first final model: failed, not used.** Procedure 2 on all 44 MIT-BIH records (`train_cv.py --train-set mitbih`, `artifacts/dechazal/final_mitbih`), tested once on INCART with `scripts/final_mitbih.py --test` on 2026-12-31. Seed 42 flags 91.7% of V beats (needed 95%) and 3.8% of normal beats. Seed 43 meets both limits, but its INCART score can't make it final. It then failed the VitalDB test.
 - The demo model on INCART, threshold fixed beforehand: V 95.8%, S 97.2%, normal 12.2%.
 - INCART is used up: don't score it again, delete `incart_results.json` (the lock), or tune anything on it. Descriptive questions can use `final_mitbih/cv/incart_*.npz`.
-- **There is no final model.** Seed 43 at 0.30 was tested once on VitalDB (surgical patients, lead II, outside AF) on 2026-12-31: V 92.3% (needed 95%), normal 0.59%, S 48.9%. The demo model there: V 94.2%, S 54.0%, normal 1.4% (diagnosis.md, "Final VitalDB test results").
+- **Second attempt: also failed.** Seed 43 at 0.30 was tested once on VitalDB (surgical patients, lead II, outside AF) on 2026-12-31: V 92.3% (needed 95%), normal 0.59%, S 48.9%. The demo model there: V 94.2%, S 54.0%, normal 1.4% (diagnosis.md, "Final VitalDB test results").
 - VitalDB is used up: don't score it again, delete `final_vitaldb/vitaldb_results.json` (the lock), or tune anything on it. Descriptive questions can use `data/vitaldb/final_scores.pkl`. Read its ECG from the `.vital` files: the web API's CSV tracks are up to 1 s off the labels.
 - `--train-set mitbih` models train on DS2, so never score them on DS2. This is the only exception to the DS2 rules above.
+
+**Final model (third attempt, passed on 2026-12-31):** `artifacts/dechazal/combined/final_model` (INT8, needs its `rr_norm.json`, threshold 0.117), seed 43 of `scripts/train_combined.py`, trained on MIT-BIH and part of VitalDB. On 177 held-out VitalDB patients: V 99.9%, S 94.9%, normal 12.1% (diagnosis.md, "Combined-data model results").
+- Wherever these are quoted, say that AF and the slow-rhythm S beats are left out (all S: 75.5%), and that the test patients come from the same hospital as part of the training data.
+- The test patients are used up: don't score them again, delete `combined/test_results.json` (the lock), or tune anything on them. INCART and DS2 stay closed too, and MIT-BIH fold 4 and most of DS2 are in this model's training parts.
 
 **Parked:** Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
 

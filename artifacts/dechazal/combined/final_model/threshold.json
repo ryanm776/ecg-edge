@@ -1,0 +1,5 @@
+{
+  "threshold": 0.1171875,
+  "rule": "flag a beat when 1 - P(N) > threshold",
+  "source": "lowest INT8 level that flags at most 10% of normal beats of the 108 stop and select patients (VitalDB)"
+}
