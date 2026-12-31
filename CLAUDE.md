@@ -83,7 +83,7 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - Wherever these are quoted, say that AF and the slow-rhythm S beats are left out (all S: 75.5%), and that the test patients come from the same hospital as part of the training data.
 - The test patients are used up: don't score them again, delete `combined/test_results.json` (the lock), or tune anything on them. INCART and DS2 stay closed too, and MIT-BIH fold 4 and most of DS2 are in this model's training parts.
 
-**Parked:** Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
+**Parked:** AF handling (diagnosis.md, "Parked: atrial fibrillation"), Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
 
 **Final-model procedure, first attempt: stopped.** 17 fixed epochs for fold and final models, constant or cosine learning rate (`artifacts/dechazal/final`). Neither arm passes the S and V floor, so no model is chosen. item1's OOF numbers are optimistic because its folds early-stop on the patients they are scored on: don't quote them as expected performance on new patients, and don't use them as the floor for a procedure without that advantage.
 

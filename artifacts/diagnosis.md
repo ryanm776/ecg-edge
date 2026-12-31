@@ -2495,3 +2495,22 @@ Run on 2026-12-31. The design (`1ae7e6a`), its amendment (`314c182`) and the cho
 - What the result supports is limited to what the design says: new patients from the same hospital, and not external validation. It was measured with labelled beat positions, not with the device's own beat detection.
 
 **These 177 patients are now used up as a test set.**
+
+**PR-AUC,** computed after the test from the saved scores, on the same 177 patients and outside AF. It played no part in the decision.
+
+| | Final model | Demo model | Second attempt |
+|---|---|---|---|
+| All abnormal beats | **0.916** | 0.868 | 0.867 |
+| V against N | **0.963** | 0.950 | 0.925 |
+| S against N | **0.773** | 0.676 | 0.693 |
+| All abnormal, with the left-out S beats | **0.822** | 0.781 | 0.762 |
+
+Final model minus demo model, 95% intervals from 300 resamplings of patients, deciding beats: all abnormal 0.011 to 0.094, V -0.009 to 0.051, S 0.010 to 0.193. So the V gain isn't established.
+
+## Parked: atrial fibrillation
+
+AF is outside the final model's scope (user, 2026-12-31). It was left out of training from VitalDB, and it isn't part of the headline results.
+
+**What is known,** from the same saved scores, with AF beats counted as normal unless they are V: PR-AUC over all abnormal beats is 0.634 for the final model and 0.656 for the demo model, and the final model flags 30.5% of normal beats. So its advantage over the demo model holds only outside AF.
+
+**One idea for later:** a separate check that runs first and reports "possible AF" instead of flagging single beats. It needs its own design and new test patients.

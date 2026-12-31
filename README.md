@@ -13,9 +13,12 @@ to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite
 | Ventricular (V) beats flagged abnormal, of 5,561 | 99.9% | at least 90% |
 | Supraventricular (S) beats flagged abnormal, of 6,909 | 94.9% | at least 80% |
 | Normal beats flagged (false alarms), of 157,035 | 12.1% | at most 15% |
+| PR-AUC, all abnormal beats (earlier demo model: 0.868) | 0.916 | none |
 
-- **These numbers leave out atrial fibrillation (AF) and 1,994 S beats of slow, regular rhythms,** which the model
-  mostly misses. With those S beats it flags 75.5% of S beats. In AF it flags 78% of the beats that aren't V.
+- **The model isn't meant for atrial fibrillation (AF).** AF is left out of these numbers. There it flags 78% of the
+  beats that aren't V. Handling AF is future work.
+- **1,994 S beats of slow, regular rhythms are also left out,** and the model mostly misses them. With them it flags
+  75.5% of S beats, and PR-AUC is 0.822.
 - About 6 in 10 alerts are false. False alarms are uneven: 3.5% for the median patient, over 15% for a quarter of them.
 - The test patients weren't used for training or tuning, but they come from the same hospital as part of the training
   data. Earlier models had been scored on them, and those overall results influenced the design.
