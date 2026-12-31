@@ -121,6 +121,7 @@ def test_ds2_seed_row_counts_a_misnamed_beat_as_a_miss():
     probs = np.array([[0.9, 0.05, 0.05], [0.2, 0.7, 0.1], [0.1, 0.2, 0.7], [0.1, 0.1, 0.8]])
     row, per_record = final_ds2.seed_row(y, records, symbols, probs, 0.5)
     assert (row["fp"], row["fn"], row["se_S"], row["se_V"], row["pp_V"]) == (1, 0, 0.0, 1.0, 0.5)
+    assert (row["S_flagged"], row["V_flagged"], row["S_pr_auc"], row["V_pr_auc"]) == (1.0, 1.0, 1.0, 1.0)
     assert row["f1_excl_202"] == 1.0 and set(per_record["record_id"]) == {"100", "202"}
 
 

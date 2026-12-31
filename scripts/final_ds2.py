@@ -3,7 +3,8 @@
 design"). Seed 42 is the model for the device; the other seeds show how much the procedure varies.
 
 Refuses to run unless final_checks.py chose an arm and its final models passed, or if DS2 results already exist.
-Writes <final-dir>/ds2_results.md, ds2_seeds.csv and ds2_records.csv (INT8, each seed's pooled-OOF threshold).
+Writes <final-dir>/ds2_results.md, ds2_seeds.csv and ds2_records.csv (INT8, each seed's pooled-OOF threshold), and each
+run's INT8 probabilities to its ds2_predictions.npz, so that later questions don't need another evaluation.
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ sys.path.insert(0, REPO_ROOT)
 sys.path.insert(0, os.path.join(REPO_ROOT, "scripts"))
 
 from analyze_splits import df_to_md  # noqa: E402
-from ecg.features import aami_class_metrics, apply_rr_normalizer  # noqa: E402
+from diagnose_s_beats import class_vs_normal_auc  # noqa: E402
+from ecg.features import aami_class, aami_class_metrics, apply_rr_normalizer  # noqa: E402
 from train import DS2_RECORDS, OVERLAP_RECORD  # noqa: E402
 
 DEPLOYED_SEED = 42
@@ -59,7 +61,10 @@ def seed_row(y, records, symbols, probs, threshold):
     called = aami_class_metrics(symbols, pred_classes=predicted_classes(probs, threshold))
     row = {"threshold": threshold, **ranking_metrics(y, score), "precision": overall["precision"],
            "recall": overall["recall"], "f1": overall["f1"], "fp": fp, "fn": fn}
+    aami = aami_class(symbols)
     for cls in ("S", "V"):
+        row[f"{cls}_pr_auc"] = class_vs_normal_auc(aami, score, cls)[2]
+        row[f"{cls}_flagged"] = float((score[aami == cls] > threshold).mean())
         _, row[f"se_{cls}"], row[f"pp_{cls}"] = called[cls]
     return {**row, f"f1_excl_{OVERLAP_RECORD}": without["f1"]}, per_record
 
@@ -81,6 +86,8 @@ def main():
             threshold = json.load(f)["threshold"]
         probs = predict_tflite(os.path.join(run, "model_int8.tflite"), X_spec,
                                apply_rr_normalizer(X_rr, norm["mean"], norm["std"]))
+        np.savez(os.path.join(run, "ds2_predictions.npz"), record_ids=records.astype(str), y=y,
+                 symbols=symbols.astype(str), int8_probs=probs)
         row, table = seed_row(y, records, symbols, probs, threshold)
         rows.append({"seed": seed, **row})
         per_record.append(table.assign(seed=seed))
