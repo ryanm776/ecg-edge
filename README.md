@@ -148,8 +148,8 @@ split. These files will be regenerated from the bn_folded model once the final-m
 
 ```bash
 pytest           # the fast tests, about 30 seconds
-pytest -m slow   # the 10 tests that train real models, about 4 minutes
-pytest -m ""     # all 200 tests
+pytest -m slow   # the 11 tests that train real models, about 4 minutes
+pytest -m ""     # all 237 tests
 ```
 
 All tests use synthetic data or committed header fixtures. They need no network access and no MIT-BIH
@@ -243,7 +243,9 @@ Folds (from `python scripts/analyze_splits.py --counts-only`):
 Caveats:
 
 - **Each fold model early-stops on the fold that it then scores,** so the out-of-fold estimate is
-  optimistic. This is standard non-nested cross-validation.
+  optimistic. This is standard non-nested cross-validation. Training every model for a fixed 17 epochs
+  instead, with no early stopping, lowers INT8 out-of-fold PR-AUC from 0.284 to 0.145 for S and from
+  0.931 to 0.879 for V (`artifacts/diagnosis.md`, "Final-model procedure results").
 - **The threshold moves from fold models to the final model.** It is chosen on fold models trained on
   about 80% of DS1 and applied to a final model trained on all of it, so the final model's score
   distribution may shift. The fold-model DS2 diagnostic in `folds.json` shows by how much.

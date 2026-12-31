@@ -23,8 +23,10 @@ python scripts/compare_oof.py --runs <ref>=<ref-cv-dir> <new>=<new-cv-dir> --out
 python scripts/diagnose_s_beats.py  # read-only Stage 1 diagnosis on the CV runs, steps 0 1 2 4 (--steps 3 = slow shuffle test) -> artifacts/dechazal/stage1/
 python scripts/rhythm_fp.py       # read-only: normal-beat false positives by annotated rhythm (AF, flutter, sinus), with a regular-timing test, ~2 min -> artifacts/dechazal/stage2/item5/
 python scripts/check_incart.py    # read-only: the five INCART checks that must pass before training on it, ~1.5 min -> artifacts/dechazal/stage2/item6/
+python scripts/train_cv.py --seeds 42 --classes nsv --normalize-rr --fixed-epochs 17 --lr-schedule constant --no-ds2 --artifacts-dir artifacts/dechazal/final/constant  # final-model procedure: no early stopping, DS2 never loaded (other arm: cosine)
+python scripts/final_checks.py    # read-only, DS1 only: decision, floor and final-model checks on the ten final runs, ~1 min -> artifacts/dechazal/final/ (exits 1 if nothing passes, as now)
 pytest                            # fast tests, ~30 s, no network/data needed (pytest.ini deselects the `slow` marker)
-pytest -m slow                    # the 10 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
+pytest -m slow                    # the 11 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
 pytest -m ""                      # all tests
 ```
 
@@ -50,7 +52,7 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - **Carried configuration:** nsv_matched (N 0.75 / S 0.25 / V 0.25) + `--normalize-rr`, R-R lookback 10, seeds 42–46. Its runs in `stage2/item1_207_fix` are the reference for later items.
 - **Done:** steps 1–3b, item 1, and item 4 (global average pooling: no gain, Flatten stays), and item 5 (AF/flutter false positives: a known limitation in some patients, mainly from R-R timing). Items 2 and 3 were dropped before any run.
 - **Item 6 (done):** INCART patients in training only, against a repeated-DS1 control (`--extra-train incart` / `repeat`): no detectable gain, so item1 stays. SVDB was left out.
-- **Stage 2 is finished.** No more tuning on DS1 OOF. Next, in order: the final-model procedure, one DS2 evaluation, and firmware.
+- **Stage 2 is finished.** No more tuning on DS1 OOF. The first final-model procedure failed its floor (see below). Next, in order: a new final-model procedure, one DS2 evaluation, and firmware.
 - The threshold stays on `abnormal_score` (1 − P(N)). Report +P for S and V for every multiclass run.
 - Multiclass is N/S/V only (F and Q are dropped); say so in the README wherever results are compared with the literature.
 
@@ -63,6 +65,8 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - Report each step's results to the user before starting the next one.
 
 **Parked:** Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
+
+**Final-model procedure, first attempt: stopped.** 17 fixed epochs for fold and final models, constant or cosine learning rate (`artifacts/dechazal/final`). Neither arm passes the S and V floor, so no model is chosen. item1's OOF numbers are optimistic because its folds early-stop on the patients they are scored on: don't quote them as expected performance on new patients, and don't use them as the floor for a procedure without that advantage. Don't run `scripts/final_ds2.py` (locked without a passing decision) or score DS2 before the user gives a go-ahead. A new procedure needs an approved design first.
 
 **Required before deployment (not yet fixed):** the final-model procedure, meaning the epoch count (median of the folds' best epochs) and the transfer of the pooled-OOF threshold to the final model. In step 1, seed 44's final model gave 12,917 DS2 FPs at its OOF threshold; seeds 42 and 43 gave 96 and 300. OOF decisions are unaffected. Don't export a model to firmware until this is fixed.
 

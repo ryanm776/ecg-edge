@@ -39,9 +39,11 @@ def test_train_cv_args(monkeypatch, tmp_path):
     # The defaults are the step 1b configuration.
     assert train_cv.run_config(args) == train_cv.DEFAULT_CONFIG == {"classes": "binary", "loss_weights": "matched",
                                                                     "rr_lookback": 10, "normalize_rr": False,
-                                                                    "pooling": "flatten", "extra_train": "none"}
+                                                                    "pooling": "flatten", "extra_train": "none",
+                                                                    "fixed_epochs": None, "lr_schedule": "constant"}
     assert Path(args.artifacts_dir) == Path("artifacts") / "dechazal"
-    for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"], ["--pooling", "max"]):
+    for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"], ["--pooling", "max"],
+                 ["--fixed-epochs", "0"], ["--lr-schedule", "cosine"], ["--no-ds2", "--aggregate-only"]):
         with pytest.raises(SystemExit):
             _parse(monkeypatch, *argv)
 
@@ -216,7 +218,8 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
     args = _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv",
                   "--loss-weights", "none")
     assert train_cv.run_config(args) == {"classes": "nsv", "loss_weights": "none", "rr_lookback": 10,
-                                         "normalize_rr": False, "pooling": "flatten", "extra_train": "none"}
+                                         "normalize_rr": False, "pooling": "flatten", "extra_train": "none",
+                                         "fixed_epochs": None, "lr_schedule": "constant"}
     with pytest.raises(SystemExit):
         _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv")
     # Runs written before --rr-lookback existed read as the default lookback, 10.
@@ -530,3 +533,53 @@ def test_train_cv_extra_train_changes_only_the_rows_the_models_fit(monkeypatch, 
     assert set(oof["record_ids"]) == set(train.DS1_RECORDS) - {"201"}
     assert metrics["extra_train"] == arm
     assert set(pd.read_csv(tmp_path / "cv_comparison_seeds.csv")["variant"]) == {f"bn_folded+nsv+rr_norm+{arm}"}
+
+
+def test_learning_rate_is_constant_by_default_and_cosine_reaches_zero_on_the_last_step(monkeypatch, tmp_path):
+    import tensorflow as tf
+
+    base = ["--artifacts-dir", str(tmp_path)]
+    assert train_cv.learning_rate(_parse(monkeypatch, *base), 130, tf) == train_cv.LEARNING_RATE
+    fixed = _parse(monkeypatch, *base, "--fixed-epochs", "17")
+    assert train_cv.learning_rate(fixed, 130, tf) == train_cv.LEARNING_RATE
+    args = _parse(monkeypatch, *base, "--fixed-epochs", "17", "--lr-schedule", "cosine")
+    schedule = train_cv.learning_rate(args, 130, tf)  # 130 rows are 3 batches of 64
+    rates = [float(schedule(step)) for step in range(17 * 3 + 1)]
+    assert rates[0] == pytest.approx(train_cv.LEARNING_RATE) and rates[-1] == pytest.approx(0.0, abs=1e-9)
+    assert all(a > b for a, b in zip(rates, rates[1:]))
+    assert train_cv.row_label(args) == "bn_folded+ep17+cosine"
+
+
+@pytest.mark.slow
+def test_fixed_epochs_without_ds2_never_uses_held_out_beats_or_ds2(monkeypatch, tmp_path):
+    from ecg import data
+
+    loaded = []
+
+    def run(name, held_out_scale):
+        def build(record_list, data_dir, **kwargs):
+            loaded.append(set(record_list))
+            X_spec, *rest = _fake_build_dataset(record_list, data_dir, **kwargs)
+            X_spec[np.isin(rest[2], train.CV_FOLDS[0])] *= held_out_scale
+            return (X_spec, *rest)
+
+        monkeypatch.setattr(data, "build_dataset", build)
+        monkeypatch.setattr(sys, "argv", ["train_cv", "--seeds", "42", "--calib-samples", "10", "--classes", "nsv",
+                                          "--normalize-rr", "--fixed-epochs", "2", "--lr-schedule", "cosine",
+                                          "--no-ds2", "--artifacts-dir", str(tmp_path / name)])
+        train_cv.main()
+        return tmp_path / name / "cv" / "bn_folded_seed42"
+
+    first, second = run("a", 1.0), run("b", 0.5)
+
+    models = [[(r / "folds" / f"fold{k}_int8.tflite").read_bytes() for r in (first, second)] for k in range(2)]
+    assert models[0][0] == models[0][1]  # fold 0 holds the changed records out
+    assert models[1][0] != models[1][1]  # fold 1 trains on them
+    assert all(records <= set(train.DS1_RECORDS) for records in loaded)
+    folds, metrics = (json.loads((first / f"{name}.json").read_text()) for name in ("folds", "metrics"))
+    assert folds["best_epochs"] == [2] * 5 and folds["final_epochs"] == 2
+    assert folds["early_stopping_monitor"] is None
+    assert [f["ds2_int8_diagnostic"] for f in folds["folds"]] == [None] * 5
+    assert (metrics["fixed_epochs"], metrics["lr_schedule"]) == (2, "cosine") and "int8" not in metrics
+    assert (first / "model_int8.tflite").exists() and not (first / "per_record_metrics.csv").exists()
+    assert not (tmp_path / "a" / "cv_comparison.md").exists()
