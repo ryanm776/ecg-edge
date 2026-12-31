@@ -40,10 +40,13 @@ def test_train_cv_args(monkeypatch, tmp_path):
     assert train_cv.run_config(args) == train_cv.DEFAULT_CONFIG == {"classes": "binary", "loss_weights": "matched",
                                                                     "rr_lookback": 10, "normalize_rr": False,
                                                                     "pooling": "flatten", "extra_train": "none",
-                                                                    "fixed_epochs": None, "lr_schedule": "constant"}
+                                                                    "fixed_epochs": None, "lr_schedule": "constant",
+                                                                    "stop_on": "scored"}
     assert Path(args.artifacts_dir) == Path("artifacts") / "dechazal"
     for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"], ["--pooling", "max"],
-                 ["--fixed-epochs", "0"], ["--lr-schedule", "cosine"], ["--no-ds2", "--aggregate-only"]):
+                 ["--stop-on", "separate"], ["--stop-on", "separate", "--no-ds2", "--fixed-epochs", "17"],
+                 ["--stop-on", "separate", "--no-ds2", "--classes", "nsv", "--extra-train", "repeat"],
+                 ["--stop-on", "separate", "--no-ds2", "--epochs", "16"], ["--fixed-epochs", "0"], ["--lr-schedule", "cosine"], ["--no-ds2", "--aggregate-only"]):
         with pytest.raises(SystemExit):
             _parse(monkeypatch, *argv)
 
@@ -219,7 +222,7 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
                   "--loss-weights", "none")
     assert train_cv.run_config(args) == {"classes": "nsv", "loss_weights": "none", "rr_lookback": 10,
                                          "normalize_rr": False, "pooling": "flatten", "extra_train": "none",
-                                         "fixed_epochs": None, "lr_schedule": "constant"}
+                                         "fixed_epochs": None, "lr_schedule": "constant", "stop_on": "scored"}
     with pytest.raises(SystemExit):
         _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv")
     # Runs written before --rr-lookback existed read as the default lookback, 10.
@@ -583,3 +586,90 @@ def test_fixed_epochs_without_ds2_never_uses_held_out_beats_or_ds2(monkeypatch, 
     assert (metrics["fixed_epochs"], metrics["lr_schedule"]) == (2, "cosine") and "int8" not in metrics
     assert (first / "model_int8.tflite").exists() and not (first / "per_record_metrics.csv").exists()
     assert not (tmp_path / "a" / "cv_comparison.md").exists()
+
+
+def _tiny_fit(epochs, snapshot=None, validation=True, val_scale=1.0):
+    """Fit a small dropout model on fixed data; returns (fit_model's result, final weights)."""
+    import tensorflow as tf
+
+    from ecg import model as ecg_model
+
+    tf.keras.backend.clear_session()
+    tf.keras.utils.set_random_seed(0)
+    rng = np.random.default_rng(0)
+    x, y = rng.normal(size=(96, 4)).astype(np.float32), rng.integers(0, 2, 96)
+    xv, yv = val_scale * rng.normal(size=(64, 4)).astype(np.float32), rng.integers(0, 2, 64)
+    m = tf.keras.Sequential([tf.keras.layers.Dense(16, activation="relu"), tf.keras.layers.Dropout(0.3),
+                             tf.keras.layers.Dense(1, activation="sigmoid")])
+    best = train.fit_model(m, tf, ecg_model, x, y, (xv, yv) if validation else None, 0.01, epochs, 32, snapshot=snapshot)
+    return best, m.get_weights()
+
+
+def _equal(a, b):
+    return all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
+
+
+def test_snapshot_changes_neither_the_chosen_epoch_nor_the_weights(monkeypatch):
+    monkeypatch.setattr(train, "EARLY_STOP_PATIENCE", 2)
+    plain_best, plain = _tiny_fit(60)
+    late = plain_best + 20  # early stopping ends the plain run long before this epoch
+    early = {1: None}
+    for snapshot in ({late: None}, early):
+        best, weights = _tiny_fit(60, snapshot)
+        assert best == plain_best and _equal(weights, plain)
+    snapshot = {late: None}
+    _tiny_fit(60, snapshot)
+    assert _equal(snapshot[late], _tiny_fit(late, validation=False)[1])  # the same as training exactly that long
+    assert _equal(early[1], _tiny_fit(1, validation=False)[1])
+
+
+@pytest.mark.slow
+def test_stop_on_separate_trains_without_stop_and_scored_patients(monkeypatch, tmp_path):
+    from ecg import data
+
+    monkeypatch.setattr(train_cv, "SNAPSHOT_EPOCH", 2)
+    monkeypatch.setattr(train, "EARLY_STOP_PATIENCE", 1)
+    fit_model, fits, loaded = train.fit_model, [], []
+
+    def spy(m, tf, ecg_model, x_train, y_train, validation_data, *args, **kwargs):
+        fits[-1].append((len(y_train), x_train[1].mean(axis=0), len(validation_data[1])))
+        return fit_model(m, tf, ecg_model, x_train, y_train, validation_data, *args, **kwargs)
+
+    def run(name, scale):
+        def build(record_list, data_dir, **kwargs):
+            loaded.append(set(record_list))
+            X_spec, *rest = _fake_build_dataset(record_list, data_dir, **kwargs)
+            X_spec[np.isin(rest[2], train.CV_FOLDS[0])] *= scale
+            return (X_spec, *rest)
+
+        fits.append([])
+        monkeypatch.setattr(train, "fit_model", spy)
+        monkeypatch.setattr(data, "build_dataset", build)
+        monkeypatch.setattr(sys, "argv", ["train_cv", "--seeds", "42", "--calib-samples", "10", "--classes", "nsv",
+                                          "--normalize-rr", "--epochs", "3", "--stop-on", "separate", "--no-ds2",
+                                          "--artifacts-dir", str(tmp_path / name)])
+        train_cv.main()
+        return tmp_path / name / "cv" / "bn_folded_seed42"
+
+    first, second = run("a", 1.0), run("b", 0.5)
+
+    for kind in ("int8", "epoch2_int8"):
+        same = [(first / "folds" / f"fold{k}_{kind}.tflite").read_bytes()
+                == (second / "folds" / f"fold{k}_{kind}.tflite").read_bytes() for k in range(2)]
+        assert same == [True, False]  # fold 0 only scores the changed records; fold 1 trains on them
+    assert all(records <= set(train.DS1_RECORDS) for records in loaded)
+
+    sizes = [len(f) for f in train.CV_FOLDS]
+    folds, metrics = (json.loads((first / f"{name}.json").read_text()) for name in ("folds", "metrics"))
+    for k, (rows, rr_mean, val_rows) in enumerate(fits[0]):
+        stop = 4 if k == 5 else (k + 1) % 5
+        scored = 0 if k == 5 else sizes[k]
+        assert rows == len(SYMBOLS) * (len(train.DS1_RECORDS) - sizes[stop] - scored)
+        assert val_rows == len(SYMBOLS) * sizes[stop]
+        assert np.allclose(rr_mean, 0, atol=1e-4)  # standardized with the training rows' own statistics
+        recorded = metrics["final_stop_records"] if k == 5 else folds["folds"][k]["stop_records"]
+        assert recorded == train.CV_FOLDS[stop]
+    assert len(fits[0]) == 6 and metrics["stop_on"] == "separate" and "int8" not in metrics
+    with np.load(first / "oof_predictions.npz") as best, np.load(first / "oof_epoch2.npz") as snapshot:
+        assert set(best.files) == set(snapshot.files) and np.array_equal(best["record_ids"], snapshot["record_ids"])
+        assert np.isfinite(snapshot["int8_probs"]).all()

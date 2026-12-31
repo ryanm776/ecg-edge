@@ -136,14 +136,33 @@ def val_loss_monitor(tf, loss_fn, x_val, y_val, batch_size):
     return ValLossMonitor()
 
 
+def early_stopping_with_snapshot(tf, snapshot, **kwargs):
+    """EarlyStopping that also stores the weights after epoch `e` in `snapshot[e]`, for every key of `snapshot`.
+    Training goes on until the last of those epochs, but epochs after the normal stop can't become the best one."""
+
+    class EarlyStoppingWithSnapshot(tf.keras.callbacks.EarlyStopping):
+        stopped = False
+
+        def on_epoch_end(self, epoch, logs=None):
+            if not self.stopped:
+                super().on_epoch_end(epoch, logs)
+                self.stopped = self.model.stop_training
+            if epoch + 1 in snapshot:
+                snapshot[epoch + 1] = self.model.get_weights()
+            self.model.stop_training = self.stopped and epoch + 1 >= max(snapshot)
+
+    return EarlyStoppingWithSnapshot(**kwargs)
+
+
 def fit_model(m, tf, ecg_model, x_train, y_train, validation_data, lr, epochs, batch_size, loss=None,
-              monitor_loss=None):
+              monitor_loss=None, snapshot=None):
     """Compile and fit; `loss=None` is the binary focal loss (gamma 2, alpha 0.25). With `validation_data`,
     early-stop on val_loss (best weights restored) and return the best epoch (1-based); without it, train
     all `epochs` and return `epochs`.
 
     `monitor_loss`: early-stop on this loss over the validation data (plus the regularization losses, as in
     val_loss) instead of on val_loss, e.g. an unweighted loss when the training loss is class-weighted.
+    `snapshot`: {epoch: None}, filled with the weights after those epochs (early_stopping_with_snapshot).
     """
     if loss is None:
         loss = ecg_model.focal_loss(gamma=2.0, alpha=0.25)
@@ -153,12 +172,15 @@ def fit_model(m, tf, ecg_model, x_train, y_train, validation_data, lr, epochs, b
         if monitor_loss is not None:
             callbacks.append(val_loss_monitor(tf, monitor_loss, *validation_data, batch_size))
             monitor = MONITOR_KEY
-        callbacks.append(tf.keras.callbacks.EarlyStopping(
-            monitor=monitor, mode="min", patience=EARLY_STOP_PATIENCE, restore_best_weights=True))
+        stopping = {"monitor": monitor, "mode": "min", "patience": EARLY_STOP_PATIENCE, "restore_best_weights": True}
+        callbacks.append(tf.keras.callbacks.EarlyStopping(**stopping) if snapshot is None
+                         else early_stopping_with_snapshot(tf, snapshot, **stopping))
     history = m.fit(x=x_train, y=y_train, validation_data=validation_data, epochs=epochs,
                     batch_size=batch_size, callbacks=callbacks)
     if validation_data is None:
         return epochs
+    if snapshot is not None:
+        return callbacks[-1].best_epoch + 1
     return int(np.argmin(history.history[monitor])) + 1
 
 

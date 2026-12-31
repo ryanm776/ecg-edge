@@ -18,6 +18,12 @@ def fold_masks(record_ids, folds):
     return masks
 
 
+def stop_fold(k, n_folds):
+    """The fold whose patients choose the stopping epoch of fold k's model (`--stop-on separate`): the next one. For
+    the final model (k = n_folds) it is the last fold."""
+    return n_folds - 1 if k == n_folds else (k + 1) % n_folds
+
+
 def pool_oof(scores_by_fold, held_out_masks):
     """Pool each fold's held-out scores into one array aligned with the masks' beats.
 

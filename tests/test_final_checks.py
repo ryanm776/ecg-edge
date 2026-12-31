@@ -21,6 +21,7 @@ def _load(name):
 
 
 final_checks = _load("final_checks")
+final_checks2 = _load("final_checks2")
 final_ds2 = _load("final_ds2")
 
 ITEM1 = {"log_loss": [-4.0] * 5, "S_pr_auc": [0.32, 0.35, 0.25, 0.20, 0.30], "V_pr_auc": [0.92, 0.95, 0.91, 0.92, 0.95]}
@@ -121,3 +122,51 @@ def test_ds2_seed_row_counts_a_misnamed_beat_as_a_miss():
     row, per_record = final_ds2.seed_row(y, records, symbols, probs, 0.5)
     assert (row["fp"], row["fn"], row["se_S"], row["se_V"], row["pp_V"]) == (1, 0, 0.0, 1.0, 0.5)
     assert row["f1_excl_202"] == 1.0 and set(per_record["record_id"]) == {"100", "202"}
+
+
+def _rows2(s, v):
+    seeds = range(42, 47)
+    arms = {"constant": (0.145, 0.88), "separate": (s, v), "separate17": (0.12, 0.87)}
+    return pd.concat([pd.DataFrame({"arm": arm, "seed": seeds, "S_pr_auc": a + JITTER / 2, "V_pr_auc": b + JITTER / 5,
+                                    "log_loss": -4.0, "f1": 0.8, "crossfit_f1": 0.7})
+                      for arm, (a, b) in arms.items()], ignore_index=True)
+
+
+@pytest.mark.parametrize("s, v, chosen", [
+    (0.25, 0.88, "separate"),
+    (0.17, 0.95, None),  # higher S, but within the seed spread
+    (0.10, 0.95, None),
+    (0.25, 0.87, "separate"),  # V lower, within the spread
+    (0.25, 0.80, None),
+])
+def test_procedure_2_needs_an_s_gain_and_no_v_loss(s, v, chosen):
+    assert final_checks2.decide(_rows2(s, v))[0] == chosen
+
+
+def test_effects_add_up_to_the_whole_change():
+    table = final_checks2.effects(_rows2(0.25, 0.88)).query("metric == 'S_pr_auc'").set_index("effect")["mean"]
+    assert table["choosing the epoch"] + table["fewer patients"] == pytest.approx(table["both"]) == pytest.approx(0.105)
+
+
+def test_procedure_2_run_problems_finds_every_difference_from_the_design():
+    records = np.array([r for fold in final_checks2.CV_FOLDS for r in fold] + ["201"])
+    X_rr = np.random.default_rng(0).normal(1, 0.2, size=(len(records), 5))
+    norms = final_checks2.expected_rr_norms(X_rr, records)
+    assert np.allclose(norms[5][0], X_rr[~np.isin(records, final_checks2.CV_FOLDS[4])].mean(axis=0))
+    assert np.allclose(norms[4][0], X_rr[~np.isin(records, final_checks2.CV_FOLDS[4] + final_checks2.CV_FOLDS[0])].mean(axis=0))
+    as_json = [{"mean": m.tolist(), "std": s.tolist()} for m, s in norms]
+    oof = {"record_ids": np.array(["101"]), "y": np.array([0]), "symbols": np.array(["N"])}
+    run = {"metrics": {**final_checks2.CONFIG, "rr_norm": as_json[5], "final_stop_records": final_checks2.STOP_RECORDS[5]},
+           "folds": {"folds": [{"records": f, "stop_records": final_checks2.STOP_RECORDS[k], "rr_norm": as_json[k],
+                                "ds2_int8_diagnostic": None} for k, f in enumerate(final_checks2.CV_FOLDS)]},
+           "oof": oof}
+    assert final_checks2.run_problems(run, oof, run, norms) == []
+    for change in (lambda r: r["metrics"].update(stop_on="scored"), lambda r: r["metrics"].update(int8={}),
+                   lambda r: r["metrics"].update(final_stop_records=["101"]),
+                   lambda r: r["folds"]["folds"][0].update(stop_records=["101"]),
+                   lambda r: r["folds"]["folds"][0].update(rr_norm=as_json[1]),
+                   lambda r: r["oof"].update(y=np.array([1]))):
+        changed = copy.deepcopy(run)
+        change(changed)
+        assert len(final_checks2.run_problems(changed, oof, run, norms)) == 1
+    assert len(final_checks2.run_problems(run, {**oof, "y": np.array([1])}, run, norms)) == 1
