@@ -29,7 +29,7 @@ python scripts/train_cv.py --seeds 42 --classes nsv --normalize-rr --stop-on sep
 python scripts/final_checks2.py   # read-only, DS1 only: procedure 2's decision and final-model checks, ~1 min -> artifacts/dechazal/final2/
 python scripts/demo_threshold.py  # read-only on the runs: the demo model's 0.25 threshold from DS1 OOF, with its checks, ~1 min -> artifacts/dechazal/demo/threshold.json
 python scripts/check_vitaldb.py   # read-only, no model: are VitalDB's labels and ECGs fit for a final test? ~10 min and ~10 GB of downloads the first time (keeps ~0.8 GB in data/vitaldb), ~1 min after -> artifacts/dechazal/vitaldb/
-python scripts/final_vitaldb.py   # MIT-BIH threshold and checks of the final candidate, no model on VitalDB, ~2 min -> artifacts/dechazal/final_vitaldb/candidate.json (--test scores VitalDB once)
+python scripts/final_vitaldb.py   # MIT-BIH threshold and checks of the final candidate, no model on VitalDB, ~2 min -> artifacts/dechazal/final_vitaldb/candidate.json (--test scored VitalDB once and now refuses)
 pytest                            # fast tests, ~30 s, no network/data needed (pytest.ini deselects the `slow` marker)
 pytest -m slow                    # the 12 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
 pytest -m ""                      # all tests
@@ -71,10 +71,11 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 
 **Demo model (user's decision, 2026-12-31, replaces item1):** procedure 2's seed 42 model, `artifacts/dechazal/final2/separate/cv/bn_folded_seed42` (INT8, needs its `rr_norm.json`), at threshold **0.25** from `artifacts/dechazal/demo/threshold.json`, not the run's own 0.70. 0.25 catches 95% of V beats on DS1 OOF. The model and the target were chosen after seeing DS2, so say that wherever its DS2 scores are quoted: V beats flagged 97.3%, S 65.0%, normal 2.9%, F1 0.813. It misses more abnormal beats than item1 (728 against 606). Both run dirs are gitignored and exist only on this computer: don't delete or overwrite them. Details: diagnosis.md, "Demo model, revised".
 
-**Recall-first final model: failed, not used.** Procedure 2 on all 44 MIT-BIH records (`train_cv.py --train-set mitbih`, `artifacts/dechazal/final_mitbih`), tested once on INCART with `scripts/final_mitbih.py --test` on 2026-12-31. Seed 42 flags 91.7% of V beats (needed 95%) and 3.8% of normal beats. Seed 43 meets both limits, but its INCART score can't make it final. It is the candidate of the VitalDB test, which can (diagnosis.md, "Final VitalDB test design").
+**Recall-first final model: failed, not used.** Procedure 2 on all 44 MIT-BIH records (`train_cv.py --train-set mitbih`, `artifacts/dechazal/final_mitbih`), tested once on INCART with `scripts/final_mitbih.py --test` on 2026-12-31. Seed 42 flags 91.7% of V beats (needed 95%) and 3.8% of normal beats. Seed 43 meets both limits, but its INCART score can't make it final. It then failed the VitalDB test.
 - The demo model on INCART, threshold fixed beforehand: V 95.8%, S 97.2%, normal 12.2%.
 - INCART is used up: don't score it again, delete `incart_results.json` (the lock), or tune anything on it. Descriptive questions can use `final_mitbih/cv/incart_*.npz`.
-- VitalDB (surgical patients, lead II) passed its label check and is the next test set. It is scored once, by `scripts/final_vitaldb.py --test`. Read its ECG from the `.vital` files: the web API's CSV tracks are up to 1 s off the labels.
+- **There is no final model.** Seed 43 at 0.30 was tested once on VitalDB (surgical patients, lead II, outside AF) on 2026-12-31: V 92.3% (needed 95%), normal 0.59%, S 48.9%. The demo model there: V 94.2%, S 54.0%, normal 1.4% (diagnosis.md, "Final VitalDB test results").
+- VitalDB is used up: don't score it again, delete `final_vitaldb/vitaldb_results.json` (the lock), or tune anything on it. Descriptive questions can use `data/vitaldb/final_scores.pkl`. Read its ECG from the `.vital` files: the web API's CSV tracks are up to 1 s off the labels.
 - `--train-set mitbih` models train on DS2, so never score them on DS2. This is the only exception to the DS2 rules above.
 
 **Parked:** Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.

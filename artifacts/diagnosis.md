@@ -2370,3 +2370,31 @@ So seed 43's INCART results are part of how it was chosen and can't be quoted as
 - If the candidate fails, there is no final model, and no other seed or threshold is tried on VitalDB.
 
 **What a pass wouldn't show:** performance on everyday recordings, because these are surgical patients in segments that software picked as suspicious, or performance on the ESP32, which has to find the beats itself.
+
+## Final VitalDB test results
+
+Run once on 2026-12-31, after the design was committed (`95559a3`). **The candidate fails: it flags 92.3% of V beats and needed 95%. There is no final model, and the demo model stays.** Files: `artifacts/dechazal/final_vitaldb/vitaldb_results.json` and `vitaldb_patients.csv`. A separate recount from the saved scores gives the same counts.
+
+INT8, 369 patients, outside AF: 405,582 N, 25,703 S and 13,063 V beats. Brackets are 95% intervals from resampling patients.
+
+| | Candidate (seed 43, 0.30) | Demo model (0.25, reference) |
+|---|---|---|
+| V beats flagged (needs 95%) | **92.3%** [89.4, 94.6] | 94.2% [91.6, 96.4] |
+| Normal beats flagged (limit 10%) | 0.59% [0.30, 1.00] | 1.39% [0.73, 2.22] |
+| S beats flagged | 48.9% [40.1, 57.4] | 54.0% [41.8, 66.5] |
+| Abnormal beats missed (of 38,766) | 14,146 | 12,578 |
+| Precision / F1, abnormal | 0.912 / 0.749 | 0.823 / 0.742 |
+| In AF: V beats flagged / other beats flagged | 88.0% / 16.6% | 89.0% / 17.8% |
+
+- **The failure isn't a close call from chance:** the candidate's whole V interval is below 95%.
+- **The demo model misses more than 5% of V beats too.** It was a reference and wasn't being tested.
+
+**Explanations, computed after the decision (they don't change it):**
+- **The threshold didn't carry over.** Set for 10% false alarms on MIT-BIH, 0.30 gives 0.59% here. The candidate would reach 95% of V beats at about 0.23, with 0.8% false alarms. That value comes from VitalDB's own labels, so it isn't adopted.
+- **One fixed threshold behaves differently in each database.** The demo model's 0.25 flags 12.2% of INCART's normal beats and 1.4% of VitalDB's.
+- **Separation of V from N is good:** ROC-AUC 0.996 for both models, and PR-AUC 0.924 for the candidate against 0.945 for the demo model.
+- **S beats are a problem of the model, not only of the threshold.** Even at 10% false alarms the candidate would flag 69.6% of them and the demo model 70.6%.
+- **Weak signals are harder.** The candidate misses 10.9% of V beats in recordings below DS1's lowest QRS amplitude and 6.0% in the others.
+- The misses aren't from one patient: the five worst have 37% of them.
+
+**VitalDB is now used up as a test set** for these models and for the demo model.

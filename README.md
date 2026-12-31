@@ -30,6 +30,10 @@ to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite
   V beats, 97.2% of S beats and 12.2% of normal beats. False alarms vary widely between patients.
 - A model trained on all of MIT-BIH was meant to replace it, but failed its INCART test: it flags 91.7% of V beats,
   and the rule set beforehand needed 95%.
+- **A second candidate also failed, so there is no final model.** Another seed of that model, picked after seeing the
+  INCART results, was tested once on 369 surgical patients (VitalDB [12, 13]) and flags 92.3% of V beats. The demo model
+  flags 94.2% of V beats, 54.0% of S beats and 1.4% of normal beats there. Atrial fibrillation is left out of these
+  numbers, because the two databases label it differently.
 - This is not a medical device.
 
 What works today:
@@ -322,3 +326,5 @@ beat-wise splits. This project uses patient-independent splits.
 9. M. Zhu and S. Gupta, "To prune, or not to prune: exploring the efficacy of pruning for model compression," arXiv:1710.01878, 2017.
 10. P. de Chazal, M. O'Dwyer, and R. B. Reilly, "Automatic classification of heartbeats using ECG morphology and heartbeat interval features," IEEE Transactions on Biomedical Engineering, vol. 51, no. 7, pp. 1196–1206, 2004.
 11. V. Tihonenko, A. Khaustov, S. Ivanov, A. Rivin, and E. Yakushenko, "St Petersburg INCART 12-lead Arrhythmia Database," PhysioNet, 2008. doi:10.13026/C2V88N
+12. D.-I. Eun, K. Shim, H. Lee, et al., "VitalDB Arrhythmia Database," version 1.0.0, PhysioNet, 2026. doi:10.13026/axd6-wm13
+13. H.-C. Lee, Y. Park, S. B. Yoon, S. M. Yang, D. Park, and C.-W. Jung, "VitalDB, a high-fidelity multi-parameter vital signs database in surgical patients," Scientific Data, vol. 9, no. 1, p. 279, 2022.
