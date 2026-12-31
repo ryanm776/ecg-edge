@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """VitalDB Arrhythmia Database: are its beat labels and ECGs fit for a final test? No model is loaded or scored.
 
-Limits were fixed in diagnosis.md, "VitalDB label check design", before the full run:
+Limits were fixed in diagnosis.md, "VitalDB label check", before the full run:
   1. Every label file matches PhysioNet's SHA-256 list.
   2. Alignment, per recording: in each of six equal parts, the shift that puts the labels on the most QRS energy is at
      most 8 samples (22 ms), and so is the median distance from a label to the largest peak within 150 ms.
@@ -197,7 +197,7 @@ def main():
                                              "N_usable", "S_usable", "V_usable"]]
     with open(os.path.join(args.out_dir, "vitaldb_checks.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(["# VitalDB label check", "",
-                           "Limits: diagnosis.md, \"VitalDB label check design\". Code: `scripts/check_vitaldb.py`.", "",
+                           "Limits: diagnosis.md, \"VitalDB label check\". Code: `scripts/check_vitaldb.py`.", "",
                            df_to_md(checks), "", "## Dropped recordings", "", df_to_md(dropped), ""]))
     print(checks.to_string(index=False))
     sys.exit(0 if checks["passed"].all() else 1)

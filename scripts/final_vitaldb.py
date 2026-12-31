@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""The final model's one VitalDB test (diagnosis.md, "Final VitalDB test design").
+"""The second candidate's one VitalDB test (diagnosis.md, "Attempt 2").
 
 Without --test no model sees VitalDB. It sets the candidate's threshold from MIT-BIH, runs the final-model checks on
 MIT-BIH, counts VitalDB's usable beats and writes <out-dir>/candidate.json.

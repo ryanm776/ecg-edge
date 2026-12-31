@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Demo threshold of the procedure 2 model (diagnosis.md, "Demo model, revised"): no training, no new DS2 scoring.
+"""Demo threshold of the procedure 2 model (diagnosis.md, "Earlier demo models"): no training, no new DS2 scoring.
 
 The threshold catches 95% of the V beats in the seed's pooled DS1 OOF INT8 scores, rounded down to 0.01. DS2 is only
 described at that threshold, from the predictions the one DS2 evaluation saved. The final-model checks of

@@ -1,6 +1,6 @@
 # VitalDB label check
 
-Limits: diagnosis.md, "VitalDB label check design". Code: `scripts/check_vitaldb.py`.
+Limits: diagnosis.md, "VitalDB label check". Code: `scripts/check_vitaldb.py`.
 
 | check | result | passed |
 |---|---|---|

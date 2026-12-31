@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""The MIT-BIH + VitalDB model: split, training, selection and one test (diagnosis.md, "Combined-data model design").
+"""The MIT-BIH + VitalDB model: split, training, selection and one test (diagnosis.md, "Attempt 3").
 
 Run the stages in order. Each reads what the one before it wrote under <out-dir>.
   --stage split    divides the VitalDB patients into fit, stop, select and test -> split.csv
