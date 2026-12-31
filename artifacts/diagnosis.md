@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is in progress. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) is in progress with an approved design (last section). No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is final. Next is the final-model procedure. No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -27,6 +27,7 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 item 5 design: AF/flutter false-positive recheck:** a measurement on saved models, with no training. Approved before any code or run.
 - **Stage 2 item 5 results:** normal beats in AF or flutter are flagged far more often in two of six patients (203, 222), mainly because of R-R timing. It stays a known limitation.
 - **Stage 2 item 6 design:** new patients from INCART at a fixed class mix, with a repeated-DS1 control. Approved before any code, signal download or run.
+- **Stage 2 item 6 results:** no detectable gain (INT8 OOF S PR-AUC 0.284 → 0.255 with INCART, 0.291 with DS1 repeated; V PR-AUC 0.931 → 0.946). item1 carries forward, and Stage 2 ends.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -1161,6 +1162,7 @@ Fixed on 2026-11-02, after the step 3b results and before any further run. This 
    - Known limitations, recorded there: wide-QRS false positives (only 4 bundle-branch-block patients in DS1), and record 124's `J` beats.
 6. **SVDB/INCART added to training only,** as in "Parked idea: add training data from other PhysioNet databases". The OOF pool and DS2 stay MIT-BIH only.
    - **INCART only (approved 2026-12-30).** SVDB's leads are unnamed, 37 of its 78 records are uncalibrated, and patient overlap with MIT-BIH can't be ruled out. See "Stage 2 item 6 design".
+   - **Done: no detectable gain.** item1 carries forward ("Stage 2 item 6 results").
 
 **After item 6, Stage 2 stops.** No further tuning on DS1 OOF. Then:
 - the final-model procedure ("Required before deployment")
@@ -1735,3 +1737,57 @@ A false win is unlikely. A real gain below about 0.10 can easily be missed, so "
 6. Record and report the result. The final-model procedure doesn't start before that.
 
 No databases, doses, percentages, caps or seeds are added after seeing a result.
+
+## Stage 2 item 6 results: INCART patients in training
+
+**Runs.** `stage2/item6_repeat` and `stage2/item6_incart`, seeds 42–46. The reference is `stage2/item1_207_fix`.
+- All five checks passed before training (`stage2/item6/incart_checks.md`). Four records failed the alignment check and were dropped (I17, I69, I74, I75; limit 7). That leaves 31 patients with N beats, 19 with S and 30 with V.
+- Patient 2's records (I03–I05) have a very low amplitude, about 0.18–0.22 mV. They stayed in, because the preset check tests the median over records.
+- Checked before reading any score: every run has the intended configuration. Fold and final R-R statistics, and the 48,585 OOF beats and labels, are identical to item1's. The added N, S and V counts are equal between repeat and incart in every fold and final model.
+- Training was stopped twice because the computer ran low on memory. Unfinished seeds were retrained from the start, each in its own process. Every fold resets its random state from the seed, and the code didn't change.
+
+**Decision metrics: pooled OOF, INT8.** Tables: `stage2/item6/vs_item1/` and `stage2/item6/vs_repeat/`.
+
+| Metric | item1 | repeat (control) | incart |
+|---|---|---|---|
+| **S PR-AUC (primary)** | 0.318 / 0.345 / 0.254 / 0.201 / 0.303 = 0.284 ± 0.057 | 0.217 / 0.425 / 0.199 / 0.235 / 0.378 = 0.291 ± 0.103 | 0.260 / 0.368 / 0.182 / 0.230 / 0.234 = 0.255 ± 0.069 |
+| **V PR-AUC (guard)** | 0.931 ± 0.019 | 0.943 ± 0.010 | 0.946 ± 0.014 |
+| S ROC-AUC | 0.890 ± 0.008 | 0.890 ± 0.048 | 0.911 ± 0.031 |
+| V ROC-AUC | 0.984 ± 0.005 | 0.988 ± 0.002 | 0.991 ± 0.002 |
+
+| incart against | S PR-AUC gain | Spread | Beats it? |
+|---|---|---|---|
+| item1 | −0.030 | 0.069 | no |
+| repeat | −0.036 | 0.103 | no |
+
+- **Decision: no detectable gain. item1 carries forward.** The V guard holds. The float rows give the same verdicts.
+- **This doesn't show that INCART has no effect.** The design could miss a real gain below about 0.10. repeat's seed std (0.103) is also larger than the 0.057 assumed in the power simulation, so the comparison with repeat was weaker than planned.
+- repeat doesn't beat item1 either (+0.006), so doubling the training on the same beats gave no detectable gain.
+- INT8 − float: at most 0.008 for any seed and decision metric.
+
+**Descriptive (planned, never decisive):**
+
+| | item1 | repeat | incart |
+|---|---|---|---|
+| Threshold | 0.520 ± 0.120 | 0.610 ± 0.065 | 0.440 ± 0.042 |
+| S recall (flagged abnormal) | 0.455 ± 0.038 | 0.388 ± 0.149 | 0.520 ± 0.053 |
+| V recall (flagged abnormal) | 0.903 ± 0.023 | 0.891 ± 0.010 | 0.922 ± 0.005 |
+| N false positives | 620 ± 139 | 562 ± 145 | 841 ± 138 |
+| N false positives at recall 0.90 | 2,691 ± 362 | 3,072 ± 1,862 | 1,709 ± 355 |
+| +P_S / +P_V at recall 0.90 | 0.160 / 0.698 | 0.216 / 0.629 | 0.309 / 0.727 |
+| S called V / V called S | 154 / 291 | 126 / 235 | 156 / 311 |
+| S PR-AUC without 209 | 0.342 ± 0.130 | 0.331 ± 0.055 | 0.259 ± 0.068 |
+| 203: normal beats flagged in AF | 18.4% ± 5.8 | 18.2% ± 5.6 | 29.4% ± 5.1 |
+| 203: normal beats flagged in flutter | 26.7% ± 6.7 | 24.7% ± 7.7 | 33.1% ± 6.6 |
+| S PR-AUC on P(S) instead of 1 − P(N) | 0.333 ± 0.034 | 0.371 ± 0.119 | 0.434 ± 0.045 |
+
+- **Per-record S vs. own-N ROC-AUC:** 124 is 0.467–0.673 with incart (item1 0.274–0.589, repeat 0.187–0.498). 209 is 0.939–0.976 (item1 0.815–0.972, repeat 0.882–0.996). 118, 207, 220 and 223 are at least 0.961 on every seed.
+- Best epochs are 2–55, so no fold reached the 100-epoch cap.
+- DS2, final models (INT8, never used for a choice): PR-AUC 0.884 ± 0.020 (item1), 0.866 ± 0.026 (repeat), 0.878 ± 0.016 (incart). Se_S 0.438 ± 0.225, 0.338 ± 0.190, 0.266 ± 0.102.
+
+**Exploratory: record 203 (not planned, computed after the decision was known).** Without 203, S PR-AUC is 0.531 ± 0.022 (item1), 0.534 ± 0.143 (repeat) and 0.625 ± 0.047 (incart).
+- So 203's AF and flutter beats probably explain why incart's pooled S PR-AUC isn't higher. This is the limitation measured in item 5.
+- **It can't change the decision.** Dropping the one record that hurts a candidate, after seeing the result, is the choice the fixed rule exists to prevent. incart's lead over repeat there (0.091) is also within repeat's seed std (0.143).
+- Why INCART makes 203 worse was not investigated.
+
+**Stage 2 is finished.** The configuration carried forward is item1. Next is the final-model procedure ("Required before deployment"), then one DS2 evaluation, then firmware.
