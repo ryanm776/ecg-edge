@@ -2304,3 +2304,19 @@ Written on 2026-12-31, before any training. The user chose the training patients
 - Results depend on the seed: normal beats flagged range from 3.8% to 13.6%.
 
 **INCART is now used up as a test set** for these models and for the demo model.
+
+## VitalDB label check design
+
+Written on 2026-12-31, before the check was run on all recordings. It asks one question: can the VitalDB Arrhythmia Database (482 recordings, 473 surgical patients in Seoul, lead II) serve as the next final test? No model is loaded or scored.
+
+**Seen before writing the limits:** the label counts, and the alignment of 14 recordings. AF beats are mostly labelled S there, while MIT-BIH counts them as N.
+
+**Where the ECG is read from.** VitalDB offers each ECG as a CSV track and inside a `.vital` file. Against the CSV tracks, those 14 recordings' labels were off by about 30 ms to 1 s. The dataset authors' code reads the `.vital` files, and against those all 14 are off by 0 ms. So no correction is estimated: the `.vital` files are used.
+
+**Limits** (`scripts/check_vitaldb.py`):
+1. Every label file matches PhysioNet's SHA-256 list.
+2. A recording is dropped if its labels are over 8 samples (22 ms) from the QRS energy in any of six equal parts, if the median distance to the largest peak within 150 ms is over 8 samples, or if over 1% of its ECG is missing. More than 48 dropped recordings (10%) fails the check.
+3. The median QRS peak is within the range of DS1's records.
+4. After the drops, at least 50 patients have 20 or more V beats, and no patient has over 10% of them. AF and poor-signal beats don't count.
+
+If any limit fails, VitalDB isn't used. A pass doesn't start the test. The model, threshold, pass marks and AF rule are fixed first, in their own section.
