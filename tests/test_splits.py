@@ -67,3 +67,13 @@ def test_cv_folds_partition_ds1_without_201():
 def test_cv_bundle_branch_block_records_in_different_folds(pair):
     fold_of = {r: i for i, fold in enumerate(train.CV_FOLDS) for r in fold}
     assert fold_of[pair[0]] != fold_of[pair[1]]
+
+
+def test_mitbih_folds_extend_the_ds1_folds_and_never_split_a_patient():
+    folded = [r for fold in train.MITBIH_FOLDS for r in fold]
+    assert len(folded) == len(set(folded)) == 42
+    assert train.MITBIH_ALWAYS_TRAIN == ["201", "202"]  # one patient
+    assert not set(folded) & set(train.MITBIH_ALWAYS_TRAIN)
+    assert set(folded) | set(train.MITBIH_ALWAYS_TRAIN) == set(train.MITBIH_RECORDS)
+    assert set(train.MITBIH_RECORDS) == set(train.DS1_RECORDS) | set(train.DS2_RECORDS)
+    assert all(set(small) <= set(large) for small, large in zip(train.CV_FOLDS, train.MITBIH_FOLDS))

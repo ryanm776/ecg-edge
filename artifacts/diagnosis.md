@@ -34,6 +34,7 @@ Investigations in the order they were run, each with its outcome:
 - **Final-model procedure 2 results:** early stopping on separate patients wins narrowly (INT8 OOF S PR-AUC 0.145 → 0.205, spread 0.055; V PR-AUC 0.879 → 0.900) and all final models pass their checks. S detection on new patients stays poor.
 - **Final DS2 evaluation:** the one test-set result. Seed 42: F1 0.770, V beats flagged 89.3%, S 25.3%, normal 0.64%. V detection carries over to new patients, S detection doesn't.
 - **Demo model (superseded):** item1's seed 42 model, chosen after seeing DS2 because missed beats matter more than false alarms. It misses 12% of abnormal beats and flags 3.9% of normal beats. A recall-first redesign is parked.
+- **Recall-first final model design:** procedure 2 on all 44 MIT-BIH records, a threshold that flags 95% of V beats, and one INCART test. Written before any code or training.
 - **Demo model, revised:** procedure 2's seed 42 model at threshold 0.25, set on DS1 to catch 95% of V beats. On DS2 it misses 14% of abnormal beats and flags 2.9% of normal beats.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
@@ -2230,3 +2231,45 @@ DS2, INT8, seed 42 of each (the seed fixed beforehand, not picked by score):
 - **The final-model checks pass again at 0.25:** 2.2% of unused normal beats flagged (limit 3%), 0.90% in the stop group, accuracy 0.977 on training beats.
 
 **Still parked:** the recall-first redesign (previous section). A result that can be quoted as untouched needs patients not used so far. No firmware was exported, and the firmware doesn't yet apply the model's R-R normalization.
+
+## Recall-first final model design
+
+Written on 2026-12-31, before any training. The user chose the training patients, the 95% V target and the false-alarm limit beforehand.
+
+**The question.** Does a model trained on twice as many patients catch at least 95% of V beats on patients nobody has tested on, while flagging at most 10% of normal beats?
+
+**What changes from the demo model:** only the training patients. Everything else is procedure 2's configuration (`--stop-on separate`). Rerunning procedure 2 on DS1 with the same seed would give no new model.
+
+**Training patients: all 44 MIT-BIH records.** DS2 is used up as a test set, so it becomes training data here.
+- These models can never be tested on DS2, and their results can't be compared with papers that report DS2.
+- `train.MITBIH_FOLDS` adds 4 or 5 DS2 records to each DS1 fold, from label counts only:
+
+| Fold | DS2 records added | S beats | V beats |
+|---|---|---|---|
+| 0 | 233, 111, 231, 117 | 397 | 1,442 |
+| 1 | 200, 212, 234, 103 | 190 | 1,557 |
+| 2 | 232, 221, 214, 113 | 1,487 | 1,292 |
+| 3 | 222, 213, 121, 123 | 346 | 1,260 |
+| 4 | 228, 210, 100, 219, 105 | 176 | 1,238 |
+
+- 201 and 202 are the same patient. Both always train and are never scored.
+- As in procedure 2, the final model trains on folds 0-3 plus 201 and 202 (34 records). Fold 4's 10 records only choose when training stops.
+
+**Threshold.** The highest that flags 95% of V beats in the seed's pooled OOF INT8 scores, rounded down to 0.01.
+
+**Seeds.** 42 is the final model. 43 and 44 only show how much results vary, and can't replace it.
+
+**Before the test, seed 42 must pass all three,** otherwise INCART stays unused:
+- At most 15% of normal beats flagged in the pooled OOF scores. Above that, a pass at 10% is unlikely.
+- At most 10% of the final model's unused normal beats flagged. The earlier limit of 3% was set for F1 thresholds.
+- At least 0.90 accuracy on its own training beats.
+
+**The one test: INCART.** 71 records of the St. Petersburg database, lead II, the records kept in item 6.
+- **Pass:** at least 95% of all V beats flagged and at most 10% of all normal beats flagged, seed 42.
+- If it fails, there is no final model from this run, and the demo model stays. Nothing is retuned on INCART.
+- Reported, never decisive: S beats flagged, precision, F1, per-patient results, 95% intervals from resampling patients, seeds 43 and 44, and the demo model at 0.25.
+
+**Limits known beforehand.**
+- INCART has other equipment, automatic beat positions and other annotators, so this is a harder test than DS2.
+- INCART isn't completely unseen. Item 6 trained other models on it, and checked that item1's models separate its V from its N beats. No model or threshold in this design was chosen from that.
+- Its S beats come from 19 patients, and most of them have few. In training, record 232 has about half of all S beats.

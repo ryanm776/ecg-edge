@@ -61,6 +61,19 @@ CV_FOLDS = [
     ["223", "124", "109", "108", "101"],
 ]
 
+# Final model on all of MIT-BIH (train_cv.py --train-set mitbih; diagnosis.md, "Recall-first final model design"). DS2 is
+# training data here, so such a model must never be scored on it. Each fold is the DS1 fold plus DS2 records: at least
+# 1,200 V and 170 S beats per fold. 201 and 202 are one patient and always train.
+MITBIH_RECORDS = DS1_RECORDS + DS2_RECORDS
+MITBIH_ALWAYS_TRAIN = ["201", "202"]
+MITBIH_FOLDS = [
+    CV_FOLDS[0] + ["233", "111", "231", "117"],
+    CV_FOLDS[1] + ["200", "212", "234", "103"],
+    CV_FOLDS[2] + ["232", "221", "214", "113"],
+    CV_FOLDS[3] + ["222", "213", "121", "123"],
+    CV_FOLDS[4] + ["228", "210", "100", "219", "105"],
+]
+
 # The record that dominated the baseline's INT8 false positives on the old split (artifacts/diagnosis.md).
 FOCUS_RECORD = "214"
 # Same patient as train record 201; test metrics are also reported without it.
