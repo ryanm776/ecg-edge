@@ -142,29 +142,31 @@ def unused_normals(record_ids, y, cap=NORMAL_CAP):
     return out
 
 
-def final_model_row(probs_unused, probs_train, labels_train, threshold):
+def final_model_row(probs_unused, probs_train, labels_train, threshold, max_rate=MAX_UNUSED_NORMAL_RATE):
     from ecg.evaluate import abnormal_score
 
     rate = float((abnormal_score(probs_unused) > threshold).mean())
     accuracy = float((probs_train.argmax(axis=1) == labels_train).mean())
     return {"unused_normal_rate": rate, "train_accuracy": accuracy,
-            "passed": rate <= MAX_UNUSED_NORMAL_RATE and accuracy >= MIN_TRAIN_ACCURACY}
+            "passed": rate <= max_rate and accuracy >= MIN_TRAIN_ACCURACY}
 
 
-def check_final_models(data_dir, runs, stop_records=()):
+def check_final_models(data_dir, runs, stop_records=(), records=DS1_RECORDS, always_train=CV_ALWAYS_TRAIN,
+                       thresholds=None, max_rate=MAX_UNUSED_NORMAL_RATE):
     """final_model_row of every final model in `runs`, {(arm, seed): run dir}. The models never trained on
-    `stop_records`; their normal beats are reported as `stop_normal_rate` and don't count for the check."""
+    `stop_records`; their normal beats are reported as `stop_normal_rate` and don't count for the check.
+    `thresholds`, {(arm, seed): threshold}, replaces each run's own threshold.json."""
     from ecg import data
     from ecg.evaluate import abnormal_score, predict_tflite
 
     kwargs = {"augment": False, "return_symbols": True}
-    X_spec, X_rr, y, records, symbols = data.build_dataset(DS1_RECORDS, data_dir, **kwargs)
-    unused = unused_normals(records, y)
-    capped_rr = data.build_dataset(DS1_RECORDS, data_dir, max_normal_per_record=NORMAL_CAP, **kwargs)[1]
+    X_spec, X_rr, y, beat_records, symbols = data.build_dataset(records, data_dir, **kwargs)
+    unused = unused_normals(beat_records, y)
+    capped_rr = data.build_dataset(records, data_dir, max_normal_per_record=NORMAL_CAP, **kwargs)[1]
     if not np.array_equal(X_rr[~unused], capped_rr):
         raise AssertionError("the beats taken as used are not the training view's")
-    stopped_on = np.isin(records, list(stop_records))
-    scored, used = unused & ~stopped_on & ~np.isin(records, CV_ALWAYS_TRAIN), ~unused & ~stopped_on
+    stopped_on = np.isin(beat_records, list(stop_records))
+    scored, used = unused & ~stopped_on & ~np.isin(beat_records, always_train), ~unused & ~stopped_on
     trained = np.random.default_rng(0).choice(np.flatnonzero(used), min(TRAIN_BEATS_SCORED, used.sum()), replace=False)
     labels = nsv_labels(symbols)
     rows = []
@@ -173,12 +175,15 @@ def check_final_models(data_dir, runs, stop_records=()):
             norm = json.load(f)
         with open(os.path.join(run, "threshold.json")) as f:
             threshold = json.load(f)["threshold"]
+        if thresholds is not None:
+            threshold = thresholds[arm, seed]
 
         def predict(beats):
             return predict_tflite(os.path.join(run, "model_int8.tflite"), X_spec[beats],
                                   apply_rr_normalizer(X_rr[beats], norm["mean"], norm["std"]))
 
-        row = {"arm": arm, "seed": seed, **final_model_row(predict(scored), predict(trained), labels[trained], threshold)}
+        row = {"arm": arm, "seed": seed, **final_model_row(predict(scored), predict(trained), labels[trained], threshold,
+                                                           max_rate)}
         if stop_records:
             row["stop_normal_rate"] = float((abnormal_score(predict(stopped_on & (y == 0))) > threshold).mean())
         rows.append(row)

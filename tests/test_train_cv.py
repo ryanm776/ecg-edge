@@ -41,7 +41,7 @@ def test_train_cv_args(monkeypatch, tmp_path):
                                                                     "rr_lookback": 10, "normalize_rr": False,
                                                                     "pooling": "flatten", "extra_train": "none",
                                                                     "fixed_epochs": None, "lr_schedule": "constant",
-                                                                    "stop_on": "scored"}
+                                                                    "stop_on": "scored", "train_set": "ds1"}
     assert Path(args.artifacts_dir) == Path("artifacts") / "dechazal"
     for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"], ["--pooling", "max"],
                  ["--stop-on", "separate"], ["--stop-on", "separate", "--no-ds2", "--fixed-epochs", "17"],
@@ -222,7 +222,7 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
                   "--loss-weights", "none")
     assert train_cv.run_config(args) == {"classes": "nsv", "loss_weights": "none", "rr_lookback": 10,
                                          "normalize_rr": False, "pooling": "flatten", "extra_train": "none",
-                                         "fixed_epochs": None, "lr_schedule": "constant", "stop_on": "scored"}
+                                         "fixed_epochs": None, "lr_schedule": "constant", "stop_on": "scored", "train_set": "ds1"}
     with pytest.raises(SystemExit):
         _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv")
     # Runs written before --rr-lookback existed read as the default lookback, 10.
@@ -673,3 +673,41 @@ def test_stop_on_separate_trains_without_stop_and_scored_patients(monkeypatch, t
     with np.load(first / "oof_predictions.npz") as best, np.load(first / "oof_epoch2.npz") as snapshot:
         assert set(best.files) == set(snapshot.files) and np.array_equal(best["record_ids"], snapshot["record_ids"])
         assert np.isfinite(snapshot["int8_probs"]).all()
+
+
+def test_mitbih_needs_separate_stopping(monkeypatch, tmp_path):
+    base = ["--artifacts-dir", str(tmp_path), "--no-ds2", "--train-set", "mitbih"]
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, *base)
+    args = _parse(monkeypatch, *base, "--stop-on", "separate")
+    assert train_cv.records_and_folds(args) == (train.MITBIH_RECORDS, train.MITBIH_FOLDS)
+    assert train_cv.records_and_folds(_parse(monkeypatch, "--artifacts-dir", str(tmp_path))) == (
+        train.DS1_RECORDS, train.CV_FOLDS)
+
+
+@pytest.mark.slow
+def test_mitbih_holds_out_every_folded_record_once_and_stops_on_the_last_fold(monkeypatch, tmp_path):
+    from ecg import data
+
+    monkeypatch.setattr(train_cv, "SNAPSHOT_EPOCH", 1)
+    monkeypatch.setattr(data, "build_dataset", _fake_build_dataset)
+    fit_model, rows = train.fit_model, []
+
+    def spy(m, tf, ecg_model, x_train, y_train, *args, **kwargs):
+        rows.append(len(y_train))
+        return fit_model(m, tf, ecg_model, x_train, y_train, *args, **kwargs)
+
+    monkeypatch.setattr(train, "fit_model", spy)
+    monkeypatch.setattr(sys, "argv", ["train_cv", "--seeds", "42", "--calib-samples", "10", "--classes", "nsv",
+                                      "--normalize-rr", "--epochs", "1", "--stop-on", "separate", "--no-ds2",
+                                      "--train-set", "mitbih", "--artifacts-dir", str(tmp_path)])
+    train_cv.main()
+    run = tmp_path / "cv" / "bn_folded_seed42"
+    metrics, folds = (json.loads((run / f"{name}.json").read_text()) for name in ("metrics", "folds"))
+    sizes = [len(f) for f in train.MITBIH_FOLDS]
+    assert rows == [len(SYMBOLS) * (44 - sizes[k] - sizes[(k + 1) % 5]) for k in range(5)] + [
+        len(SYMBOLS) * (44 - sizes[4])]
+    assert metrics["train_set"] == "mitbih" and metrics["final_stop_records"] == train.MITBIH_FOLDS[4]
+    assert [f["records"] for f in folds["folds"]] == train.MITBIH_FOLDS and "int8" not in metrics
+    with np.load(run / "oof_predictions.npz") as z:
+        assert set(z["record_ids"]) == {r for f in train.MITBIH_FOLDS for r in f}

@@ -26,6 +26,10 @@ to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite
 - Results vary between training seeds. Over five seeds at their original thresholds, this procedure's models flag
   17% to 72% of S beats.
 - One patient (record 232) has 75% of the test set's S beats.
+- **On a second database (INCART, 31 patients),** with its threshold fixed beforehand, the demo model flags 95.8% of
+  V beats, 97.2% of S beats and 12.2% of normal beats. False alarms vary widely between patients.
+- A model trained on all of MIT-BIH was meant to replace it, but failed its INCART test: it flags 91.7% of V beats,
+  and the rule set beforehand needed 95%.
 - This is not a medical device.
 
 What works today:

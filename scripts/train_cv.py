@@ -32,6 +32,9 @@ Final-model procedure 2 (diagnosis.md, "Final-model procedure 2 design"): with `
 early-stops on fold k+1 and never trains on it, so the fold that is scored affects neither the weights nor the epoch. The
 final model trains on folds 0-3 and 201, and stops on fold 4. Each fold model is also scored as it was after epoch 17
 (oof_epoch17.npz), which separates the effect of choosing the epoch from the cost of fewer patients.
+
+`--train-set mitbih` (diagnosis.md, "Recall-first final model design") runs procedure 2 over DS1 and DS2 together, in
+train.MITBIH_FOLDS. Its models must never be scored on DS2.
 Writes <artifacts-dir>/cv/<variant>_seed<S>/ per seed and <artifacts-dir>/cv_comparison.{csv,md} plus
 cv_comparison_seeds.csv over all runs found there. In the tables, `int8_val`/`float_val` and `val_f1` refer
 to the pooled out-of-fold predictions, which play the role of validation.
@@ -81,7 +84,7 @@ UNWEIGHTED_MONITOR = {"balanced"}
 # --pooling / --extra-train / --fixed-epochs / --lr-schedule / --stop-on existed.
 DEFAULT_CONFIG = {"classes": "binary", "loss_weights": "matched", "rr_lookback": RR_LOOKBACK, "normalize_rr": False,
                   "pooling": "flatten", "extra_train": "none", "fixed_epochs": None, "lr_schedule": "constant",
-                  "stop_on": "scored"}
+                  "stop_on": "scored", "train_set": "ds1"}
 CV_COLUMNS = [
     "run", "variant", "calib_samples", "seed", "final_epochs", "model", "threshold_from", "threshold", "val_f1",
     "test_precision", "test_recall", "test_f1", "tp", "fp", "fn", "se_V", "pp_V", "se_S", "pp_S", "S_as_V", "V_as_S",
@@ -146,6 +149,9 @@ def parse_args():
     parser.add_argument("--stop-on", choices=["scored", "separate"], default="scored",
                         help="Whose loss early-stops a fold model: the fold it is scored on, or the next fold, which "
                              "it then doesn't train on (needs --no-ds2).")
+    parser.add_argument("--train-set", choices=["ds1", "mitbih"], default="ds1",
+                        help="mitbih: folds and final model over DS1 and DS2 together (needs --stop-on separate). Such a "
+                             "model has no MIT-BIH test set.")
     parser.add_argument("--no-ds2", action="store_true", help="Never load or score DS2.")
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--calib-samples", type=int, default=100)
@@ -177,6 +183,8 @@ def parse_args():
             parser.error("--stop-on separate needs --no-ds2")
         if args.epochs < SNAPSHOT_EPOCH:
             parser.error(f"--stop-on separate needs --epochs of at least {SNAPSHOT_EPOCH}")
+    if args.train_set == "mitbih" and args.stop_on != "separate":
+        parser.error("--train-set mitbih needs --stop-on separate")
     if args.no_ds2 and args.aggregate_only:
         parser.error("--aggregate-only rebuilds the DS2 tables, so it can't go with --no-ds2")
     existing = [run_dir(args, s) for s in args.seeds if os.path.exists(os.path.join(run_dir(args, s), "folds.json"))]
@@ -192,7 +200,8 @@ def parse_args():
 def run_config(args):
     return {"classes": args.classes, "loss_weights": args.loss_weights, "rr_lookback": args.rr_lookback,
             "normalize_rr": args.normalize_rr, "pooling": args.pooling, "extra_train": args.extra_train,
-            "fixed_epochs": args.fixed_epochs, "lr_schedule": args.lr_schedule, "stop_on": args.stop_on}
+            "fixed_epochs": args.fixed_epochs, "lr_schedule": args.lr_schedule, "stop_on": args.stop_on,
+            "train_set": args.train_set}
 
 
 def existing_configs(artifacts_dir):
@@ -216,7 +225,14 @@ def row_label(args):
     label += "" if args.extra_train == "none" else f"+{args.extra_train}"
     label += "" if args.fixed_epochs is None else f"+ep{args.fixed_epochs}"
     label += "" if args.lr_schedule == "constant" else f"+{args.lr_schedule}"
-    return label + ("" if args.stop_on == "scored" else "+stop_separate")
+    label += "" if args.stop_on == "scored" else "+stop_separate"
+    return label + ("" if args.train_set == "ds1" else f"+{args.train_set}")
+
+
+def records_and_folds(args):
+    if args.train_set == "mitbih":
+        return train.MITBIH_RECORDS, train.MITBIH_FOLDS
+    return train.DS1_RECORDS, train.CV_FOLDS
 
 
 def loss_weights(args, fit_labels):
@@ -355,9 +371,10 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     out_dir = run_dir(args, seed)
     os.makedirs(os.path.join(out_dir, "folds"), exist_ok=True)
 
-    # Training view of DS1: normal-beat cap and augmentation, like train.py's train set.
+    records, cv_folds = records_and_folds(args)
+    # Training view: normal-beat cap and augmentation, like train.py's train set.
     X_tr_spec, X_tr_rr, y_tr, rec_tr, sym_tr = data.build_dataset(
-        train.DS1_RECORDS, args.data_dir, max_normal_per_record=args.max_normal_per_record_train,
+        records, args.data_dir, max_normal_per_record=args.max_normal_per_record_train,
         augment=True, seed=seed, return_symbols=True, rr_lookback=args.rr_lookback,
     )
     spec_shape = X_tr_spec.shape[1:]
@@ -366,14 +383,14 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     n_classes = len(NSV_CLASSES) if multiclass else 1
     fit_tr = nsv_labels(sym_tr) if multiclass else y_tr
     fit_ev = nsv_labels(sym_ev) if multiclass else y_ev
-    train_masks = [m[0] for m in cv.fold_masks(rec_tr, train.CV_FOLDS)]
-    held_out_masks = [m[1] for m in cv.fold_masks(rec_ev, train.CV_FOLDS)]
-    n_folds = len(train.CV_FOLDS)
+    train_masks = [m[0] for m in cv.fold_masks(rec_tr, cv_folds)]
+    held_out_masks = [m[1] for m in cv.fold_masks(rec_ev, cv_folds)]
+    n_folds = len(cv_folds)
     final_train, stop_masks, stop_records = np.ones(len(fit_tr), dtype=bool), held_out_masks, [None] * (n_folds + 1)
     if args.stop_on == "separate":
         stop_folds = [cv.stop_fold(k, n_folds) for k in range(n_folds + 1)]
         stop_masks = [held_out_masks[s] for s in stop_folds]
-        stop_records = [train.CV_FOLDS[s] for s in stop_folds]
+        stop_records = [cv_folds[s] for s in stop_folds]
         train_masks = [tr & ~np.isin(rec_tr, stop) for tr, stop in zip(train_masks, stop_records)]
         final_train = ~np.isin(rec_tr, stop_records[-1])
 
@@ -385,7 +402,7 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     extra_for = extra_train_source(args, seed, fit_tr, data, cv)
     stop_on = monitor_loss(args, ecg_model)
     for k, (tr, ho) in enumerate(zip(train_masks, held_out_masks)):
-        print(f"\n=== seed {seed}, fold {k}: hold out {train.CV_FOLDS[k]} ===", flush=True)
+        print(f"\n=== seed {seed}, fold {k}: hold out {cv_folds[k]} ===", flush=True)
         tf.keras.backend.clear_session()
         tf.keras.utils.set_random_seed(seed)
         m = train.build_model(args.variant, spec_shape, tf, ecg_model, n_classes=n_classes, pooling=args.pooling)
@@ -437,7 +454,7 @@ def run_seed(args, seed, ds1_eval, ds2, tf, ecg_model, data, evaluate, export, c
     print(f"\nPooled-OOF threshold: INT8 {threshold:.2f}, float {float_threshold:.2f}")
 
     folds = [
-        fold_report(k, train.CV_FOLDS[k], best_epochs[k], y_ev[ho], sym_ev[ho], evaluate.abnormal_score(oof_int8[k]),
+        fold_report(k, cv_folds[k], best_epochs[k], y_ev[ho], sym_ev[ho], evaluate.abnormal_score(oof_int8[k]),
                     y_te, test_int8_by_fold[k], threshold, evaluate) | {"loss": fold_losses[k], "rr_norm": fold_rr_norms[k],
                                                                   "extra_train": fold_extras[k],
                                                                   "stop_records": stop_records[k]}
@@ -563,7 +580,8 @@ def write_outputs(args, out_dir, n_epochs, best_epochs, folds, oof, model_size_k
         json.dump({
             "threshold": threshold,
             "float_threshold": float_threshold,
-            "source": "pooled out-of-fold INT8 scores over DS1 (201 never held out)",
+            "source": ("pooled out-of-fold INT8 scores over DS1 (201 never held out)" if args.train_set == "ds1" else
+                       "pooled out-of-fold INT8 scores over MIT-BIH (201 and 202 never held out)"),
             "strategy": args.threshold_strategy,
             "min_precision": args.min_precision if args.threshold_strategy == "recall_at_precision" else None,
             "oof_metrics_at_threshold": sweep.loc[sweep["threshold"] == threshold].iloc[0].to_dict(),
@@ -605,7 +623,7 @@ def main():
         from ecg import model as ecg_model
 
         # Evaluation views are seed-independent: uncapped, unaugmented.
-        ds1_eval = data.build_dataset(train.DS1_RECORDS, args.data_dir, max_normal_per_record=None,
+        ds1_eval = data.build_dataset(records_and_folds(args)[0], args.data_dir, max_normal_per_record=None,
                                       augment=False, return_symbols=True, rr_lookback=args.rr_lookback)
         ds2 = None if args.no_ds2 else data.build_dataset(
             train.DS2_RECORDS, args.data_dir, max_normal_per_record=None, augment=False, return_symbols=True,

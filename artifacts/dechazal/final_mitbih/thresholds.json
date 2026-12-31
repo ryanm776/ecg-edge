@@ -1,0 +1,50 @@
+{
+  "42": {
+    "threshold": 0.35,
+    "oof": {
+      "V_flagged": 0.9510973633819414,
+      "S_flagged": 0.41602465331278893,
+      "N_flagged": 0.032754227472782026,
+      "false_alarms": 2828,
+      "missed_abnormal": 1848,
+      "precision": 0.7271587071876507,
+      "f1": 0.7632405063291139
+    },
+    "unused_normal_rate": 0.01936574509971754,
+    "stop_normal_rate": 0.009072825190432293,
+    "train_accuracy": 0.93390625,
+    "test_allowed": true
+  },
+  "43": {
+    "threshold": 0.42,
+    "oof": {
+      "V_flagged": 0.9505081749889527,
+      "S_flagged": 0.401386748844376,
+      "N_flagged": 0.0549108176974751,
+      "false_alarms": 4741,
+      "missed_abnormal": 1890,
+      "precision": 0.6125367767244198,
+      "f1": 0.6933074325886869
+    },
+    "unused_normal_rate": 0.01791063939056749,
+    "stop_normal_rate": 0.015574207947212653,
+    "train_accuracy": 0.9603125,
+    "test_allowed": true
+  },
+  "44": {
+    "threshold": 0.33,
+    "oof": {
+      "V_flagged": 0.9505081749889527,
+      "S_flagged": 0.4306625577812018,
+      "N_flagged": 0.0337618716701413,
+      "false_alarms": 2915,
+      "missed_abnormal": 1814,
+      "precision": 0.7220102994468816,
+      "f1": 0.7620149967289014
+    },
+    "unused_normal_rate": 0.03276127706924591,
+    "stop_normal_rate": 0.07093299694337975,
+    "train_accuracy": 0.96171875,
+    "test_allowed": true
+  }
+}
