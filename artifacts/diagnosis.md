@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is unchanged. The first final-model procedure (17 fixed epochs, constant or decaying learning rate) stopped: neither arm passes its floor, item1's OOF numbers turned out to be optimistic, and DS2 wasn't used. The second procedure, early stopping on separate patients, narrowly wins on DS1 (INT8 OOF S PR-AUC 0.205 against 0.145). In its one DS2 evaluation, seed 42 flags 89% of V beats, 25% of S beats and 0.64% of normal beats. **The demo uses item1's seed 42 model instead**, because it misses fewer beats. That was decided after seeing DS2 (last section). A recall-first redesign is parked. Firmware is next, as a separate decision. No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is unchanged. The first final-model procedure (17 fixed epochs, constant or decaying learning rate) stopped: neither arm passes its floor, item1's OOF numbers turned out to be optimistic, and DS2 wasn't used. The second procedure, early stopping on separate patients, narrowly wins on DS1 (INT8 OOF S PR-AUC 0.205 against 0.145). In its one DS2 evaluation, seed 42 flags 89% of V beats, 25% of S beats and 0.64% of normal beats. **The demo uses that model at a lower threshold, 0.25**, which flags 97% of V beats, 65% of S beats and 2.9% of normal beats. That was decided after seeing DS2, and replaces an earlier choice of item1 (last two sections). A recall-first redesign is parked. Firmware is next, as a separate decision. No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -33,7 +33,8 @@ Investigations in the order they were run, each with its outcome:
 - **Final-model procedure 2 design:** early stopping on patients who are never scored, against the constant arm, with a snapshot that separates the effect of early stopping from the cost of fewer patients. Approved before any code or training.
 - **Final-model procedure 2 results:** early stopping on separate patients wins narrowly (INT8 OOF S PR-AUC 0.145 → 0.205, spread 0.055; V PR-AUC 0.879 → 0.900) and all final models pass their checks. S detection on new patients stays poor.
 - **Final DS2 evaluation:** the one test-set result. Seed 42: F1 0.770, V beats flagged 89.3%, S 25.3%, normal 0.64%. V detection carries over to new patients, S detection doesn't.
-- **Demo model:** item1's seed 42 model, chosen after seeing DS2 because missed beats matter more than false alarms. It misses 12% of abnormal beats and flags 3.9% of normal beats. A recall-first redesign is parked.
+- **Demo model (superseded):** item1's seed 42 model, chosen after seeing DS2 because missed beats matter more than false alarms. It misses 12% of abnormal beats and flags 3.9% of normal beats. A recall-first redesign is parked.
+- **Demo model, revised:** procedure 2's seed 42 model at threshold 0.25, set on DS1 to catch 95% of V beats. On DS2 it misses 14% of abnormal beats and flags 2.9% of normal beats.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -2204,3 +2205,28 @@ DS2, INT8, seed 42 of each (the seed fixed beforehand, not picked by score):
 2. Choose the threshold from that target on DS1, not from F1. Use fold models that don't stop on the patients they are scored on.
 3. Test once on patients not used so far. DS2 is used up. SVDB is a candidate, because it was left out of training. Whether its recordings suit this model hasn't been checked.
 4. Decide beforehand whether alerts are per beat or per pattern of beats, since that changes which false-alarm rate is acceptable.
+
+## Demo model, revised: procedure 2 at a lower threshold
+
+**Decision (user, 2026-12-31).** The demo uses `final2/separate/cv/bn_folded_seed42`, INT8, at threshold **0.25**. This replaces item1 (previous section). `scripts/demo_threshold.py` computes the threshold and every number for it below, and writes `artifacts/dechazal/demo/threshold.json`. The run itself and its 0.70 result are unchanged.
+
+**Why.** Most of the gap between the two models was the threshold. When procedure 2's threshold is lowered until its DS2 false alarms match item1's (about 1,724), it misses about 605 abnormal beats, against item1's 606. Its DS1 estimate and threshold are more trustworthy, because its fold models never stopped on the patients they were scored on.
+
+**How 0.25 was set.** It is the highest threshold that flags 95% of V beats on seed 42's pooled DS1 OOF scores, rounded down to 0.01. The matched DS2 threshold (about 0.20) isn't used, because it was read off the test set.
+
+**What was chosen after seeing DS2:** the model, the switch away from F1, and the 95% target. So the DS2 column describes this model and isn't an untouched test.
+
+| INT8, seed 42 | DS1 OOF, 0.25 | DS2, 0.25 (demo) | DS2, 0.70 | DS2, item1, 0.45 |
+|---|---|---|---|---|
+| V beats flagged abnormal | 95.0% | **97.3%** | 89.3% | 96.8% |
+| S beats flagged abnormal | 60.7% | **65.0%** | 25.3% | 72.7% |
+| Abnormal beats missed | 499 (11.3%) | **728 (14.4%)** | 1,714 (33.9%) | 606 (12.0%) |
+| Normal beats flagged | 4,446 (10.1%) | **1,267 (2.9%)** | 284 (0.64%) | 1,724 (3.9%) |
+| Precision, abnormal | 0.468 | **0.774** | 0.922 | 0.721 |
+| F1, abnormal | 0.612 | **0.813** | 0.770 | 0.792 |
+
+- **It misses 122 more abnormal beats than item1** and raises 457 fewer false alarms. Both changes come from where the threshold sits.
+- **False alarms depend on the patient.** Records 203 and 118 cause 87% of the DS1 false alarms. On DS2, record 222 causes 42%.
+- **The final-model checks pass again at 0.25:** 2.2% of unused normal beats flagged (limit 3%), 0.90% in the stop group, accuracy 0.977 on training beats.
+
+**Still parked:** the recall-first redesign (previous section). A result that can be quoted as untouched needs patients not used so far. No firmware was exported, and the firmware doesn't yet apply the model's R-R normalization.

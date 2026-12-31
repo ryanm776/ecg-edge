@@ -1,0 +1,30 @@
+{
+  "threshold": 0.25,
+  "model": "artifacts/dechazal/final2/separate/cv/bn_folded_seed42",
+  "source": "95% of V beats flagged in the pooled DS1 OOF INT8 scores, rounded down to 0.01",
+  "note": "The model and the 95% target were chosen after seeing DS2 results.",
+  "ds1_oof": {
+    "V_flagged": 0.9501253831150739,
+    "S_flagged": 0.6073619631901841,
+    "N_flagged": 0.10063149317579956,
+    "false_alarms": 4446,
+    "missed_abnormal": 499,
+    "precision": 0.46760866962040476,
+    "f1": 0.6123088984711877
+  },
+  "ds2_descriptive": {
+    "V_flagged": 0.9732836284560422,
+    "S_flagged": 0.6503267973856209,
+    "N_flagged": 0.028653489529151026,
+    "false_alarms": 1267,
+    "missed_abnormal": 728,
+    "precision": 0.7735073292813729,
+    "f1": 0.8126584655836229
+  },
+  "final_model_checks": {
+    "unused_normal_rate": 0.02211252909543302,
+    "stop_normal_rate": 0.009003415088481837,
+    "train_accuracy": 0.97734375,
+    "passed": true
+  }
+}

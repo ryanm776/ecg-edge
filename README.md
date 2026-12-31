@@ -9,18 +9,22 @@ to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite
 
 **Test results** (INT8, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
 
-| | Demo model | Tested alternative |
-|---|---|---|
-| Ventricular (V) beats flagged abnormal, of 3,219 | 96.8% | 89.3% |
-| Supraventricular (S) beats flagged abnormal, of 1,836 | 72.7% | 25.3% |
-| Normal beats flagged (false alarms), of 44,218 | 3.9% | 0.64% |
-| Precision | 0.721 | 0.922 |
-| F1 | 0.792 | 0.770 |
+| | Demo model, threshold 0.25 | Same model, original threshold 0.70 | Previous demo model |
+|---|---|---|---|
+| Ventricular (V) beats flagged abnormal, of 3,219 | 97.3% | 89.3% | 96.8% |
+| Supraventricular (S) beats flagged abnormal, of 1,836 | 65.0% | 25.3% | 72.7% |
+| Normal beats flagged (false alarms), of 44,218 | 2.9% | 0.64% | 3.9% |
+| Precision | 0.774 | 0.922 | 0.721 |
+| F1 | 0.813 | 0.770 | 0.792 |
 
-- **The demo model was chosen after seeing these results,** because missing an abnormal beat is worse than a
-  false alarm here. Its scores may therefore be slightly optimistic. The alternative was fixed before its test.
-- Results vary between training seeds. Over five seeds, the demo configuration misses 606 to 1,585 of the
-  5,055 abnormal beats.
+- **The demo model and its 95% target were chosen after seeing test results,** because missing an abnormal beat
+  is worse than a false alarm here. Its scores may therefore be optimistic. The threshold value itself comes from
+  the training patients: it catches 95% of their V beats when they are held out. Only the 0.70 result was fixed
+  before the test.
+- On those held-out training patients, the demo threshold flags 10% of normal beats, mostly from two patients.
+- The demo model misses 728 of the 5,055 abnormal beats. The previous one misses 606, with more false alarms.
+- Results vary between training seeds. Over five seeds at their original thresholds, this procedure's models flag
+  17% to 72% of S beats.
 - One patient (record 232) has 75% of the test set's S beats.
 - This is not a medical device.
 
