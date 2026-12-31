@@ -81,7 +81,7 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - Read VitalDB's ECG from the `.vital` files: the web API's CSV tracks are up to 1 s off the labels.
 - The run folders under `artifacts/dechazal/*/cv/` are gitignored and exist only on this computer: don't delete or overwrite them.
 
-**Parked:** AF handling (diagnosis.md, "Parked: atrial fibrillation"), Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
+**Parked:** AF handling (diagnosis.md, "Parked: atrial fibrillation"), Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, fair QAT, and a custom RF front end (hardware idea, not designed yet).
 
 **Final-model procedure, first attempt: stopped.** 17 fixed epochs for fold and final models, constant or cosine learning rate (`artifacts/dechazal/final`). Neither arm passes the S and V floor, so no model is chosen. item1's OOF numbers are optimistic because its folds early-stop on the patients they are scored on: don't quote them as expected performance on new patients, and don't use them as the floor for a procedure without that advantage.
 
