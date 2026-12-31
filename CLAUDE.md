@@ -69,7 +69,12 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 
 **Demo model (user's decision, 2026-12-31, replaces item1):** procedure 2's seed 42 model, `artifacts/dechazal/final2/separate/cv/bn_folded_seed42` (INT8, needs its `rr_norm.json`), at threshold **0.25** from `artifacts/dechazal/demo/threshold.json`, not the run's own 0.70. 0.25 catches 95% of V beats on DS1 OOF. The model and the target were chosen after seeing DS2, so say that wherever its DS2 scores are quoted: V beats flagged 97.3%, S 65.0%, normal 2.9%, F1 0.813. It misses more abnormal beats than item1 (728 against 606). Both run dirs are gitignored and exist only on this computer: don't delete or overwrite them. Details: diagnosis.md, "Demo model, revised".
 
-**Parked:** a recall-first redesign (steps in diagnosis.md, "Demo model"), Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
+**Recall-first final model: failed, not used.** Procedure 2 on all 44 MIT-BIH records (`train_cv.py --train-set mitbih`, `artifacts/dechazal/final_mitbih`), tested once on INCART with `scripts/final_mitbih.py --test` on 2026-12-31. Seed 42 flags 91.7% of V beats (needed 95%) and 3.8% of normal beats. Seed 43 meets both limits but must not be adopted, because that would be a choice on the test set.
+- The demo model on INCART, threshold fixed beforehand: V 95.8%, S 97.2%, normal 12.2%.
+- INCART is used up: don't score it again, delete `incart_results.json` (the lock), or tune anything on it. Descriptive questions can use `final_mitbih/cv/incart_*.npz`.
+- `--train-set mitbih` models train on DS2, so never score them on DS2. This is the only exception to the DS2 rules above.
+
+**Parked:** Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
 
 **Final-model procedure, first attempt: stopped.** 17 fixed epochs for fold and final models, constant or cosine learning rate (`artifacts/dechazal/final`). Neither arm passes the S and V floor, so no model is chosen. item1's OOF numbers are optimistic because its folds early-stop on the patients they are scored on: don't quote them as expected performance on new patients, and don't use them as the floor for a procedure without that advantage.
 
