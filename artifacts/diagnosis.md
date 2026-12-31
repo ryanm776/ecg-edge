@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is final. Next is the final-model procedure. No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is unchanged. The first final-model procedure (17 fixed epochs, constant or decaying learning rate) stopped: neither arm passes its floor, item1's OOF numbers turned out to be optimistic, and DS2 wasn't used. A new procedure needs a new design. No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -29,6 +29,7 @@ Investigations in the order they were run, each with its outcome:
 - **Stage 2 item 6 design:** new patients from INCART at a fixed class mix, with a repeated-DS1 control. Approved before any code, signal download or run.
 - **Stage 2 item 6 results:** no detectable gain (INT8 OOF S PR-AUC 0.284 → 0.255 with INCART, 0.291 with DS1 repeated; V PR-AUC 0.931 → 0.946). item1 carries forward, and Stage 2 ends.
 - **Final-model procedure design:** a fixed training length for fold and final models, constant against decaying learning rate, and a check that catches a bad final model without DS2. Approved before any code or training.
+- **Final-model procedure results:** stop. Without early stopping on the scored patients, INT8 OOF S PR-AUC falls from 0.284 to 0.145 (constant) and 0.151 (cosine), and V PR-AUC from 0.931 to 0.879 and 0.899. No model is chosen and DS2 is unused.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -1887,3 +1888,55 @@ So no cross-validation number describes a model made the way the final model is 
 5. After a go-ahead: the DS2 evaluation, then the report. Firmware is a separate step.
 
 No arms, epoch counts, seeds or limits are added or changed after seeing a result.
+
+## Final-model procedure results
+
+**Outcome: stop. Neither arm passes the floor, so no model is chosen.** DS2 wasn't loaded or scored, and nothing is exported. `scripts/final_ds2.py` stays locked, because `decision.json` has no chosen arm.
+
+**Runs.** `artifacts/dechazal/final/{constant,cosine}`, seeds 42–46, 17 epochs for every model. All ten finished. Before scoring, `scripts/final_checks.py` confirmed each run's configuration, R-R statistics and OOF beats. Full tables: `artifacts/dechazal/final/final_checks.md`. A separate script reproduced the log loss and both PR-AUCs.
+
+**Decision** (pooled OOF, INT8, mean ± std over 5 seeds):
+
+| Metric | item1 (early stopping) | constant | cosine |
+|---|---|---|---|
+| **Log loss (lower is better)** | −4.338 ± 0.116 | −3.814 ± 0.087 | −3.094 ± 0.074 |
+| **S PR-AUC** | 0.284 ± 0.057 | 0.145 ± 0.052 | 0.151 ± 0.028 |
+| **V PR-AUC** | 0.931 ± 0.019 | 0.879 ± 0.033 | 0.899 ± 0.011 |
+| F1, pooled threshold | 0.836 ± 0.015 | 0.776 ± 0.026 | 0.794 ± 0.012 |
+| F1, threshold from the other four folds | 0.811 ± 0.044 | 0.733 ± 0.076 | 0.765 ± 0.017 |
+| S recall / V recall | 0.455 / 0.903 | 0.299 / 0.865 | 0.284 / 0.861 |
+| Normal beats flagged | 1.4% | 2.0% | 1.4% |
+
+| Check | Change | Allowed | Passed |
+|---|---|---|---|
+| cosine's log loss is lower than constant's | 0.721 higher | lower by more than 0.087 | no |
+| constant, S floor | −0.139 | −0.057 | **no** |
+| constant, V floor | −0.052 | −0.033 | **no** |
+| cosine, S floor | −0.133 | −0.057 | **no** |
+| cosine, V floor | −0.032 | −0.019 | **no** |
+
+**The ten final models themselves pass both checks.** They flag 0.04–0.55% of the unused DS1 normal beats (limit 3%) and reach 0.951–0.986 accuracy on their own training beats (limit 0.90). None is broken like step 1's seed 44. These checks can't show that a model works on new patients.
+
+**What it means:**
+- **Item1's OOF numbers are optimistic, by more than the floor allowed for.** Its fold models stopped at the best epoch for the patients they were scored on. The constant arm removes that choice, and the held-out loss becomes 1.7 times as high. The 1.56 measured beforehand on item 6's logs pointed the same way.
+- **Item1's final models were made almost like the constant arm:** no early stopping, constant learning rate, 9–18 epochs. So the constant arm's numbers probably describe them better than item1's own OOF numbers do. This is an inference.
+- **The floor was partly a design mistake.** It asked models trained without held-out information to match a reference that used it. The design named the bias but didn't allow for its size. The floor isn't relaxed after the fact.
+- **The two effects can't be separated here.** Stopping early on the scored patients gives an unfair advantage, but stopping early may also truly help. A run that early-stops on other patients would tell them apart.
+- **cosine fits the training patients more closely** (final models 0.982–0.986 training accuracy, constant 0.951–0.968), but its held-out loss is 3.5 times item1's. Its PR-AUCs are close to constant's. More confident mistakes on new patients would explain that, but it wasn't tested.
+- Stage 2 compared configurations that all had the same early stopping. Its choices aren't overturned, but its absolute OOF values are too high.
+
+**By fold (descriptive):**
+
+| Fold | S PR-AUC item1 / constant / cosine | V PR-AUC item1 / constant / cosine |
+|---|---|---|
+| 0 (209, 203, 215) | 0.087 / 0.069 / 0.069 | 0.726 / 0.724 / 0.775 |
+| 1 (207, 106, 112, 122) | 0.796 / 0.808 / 0.805 | 0.986 / 0.955 / 0.973 |
+| 2 (118, 119, 116, 205) | 0.964 / 0.965 / 0.869 | 0.998 / 0.994 / 0.976 |
+| 3 (220, 208, 230, 115, 114) | 0.778 / 0.720 / 0.668 | 0.999 / 0.999 / 0.999 |
+| 4 (223, 124, 109, 108, 101) | 0.353 / 0.099 / 0.034 | 0.833 / 0.754 / 0.714 |
+
+- Fold 4 loses most S PR-AUC. It is also flagged more often: 1.6% (constant) and 1.3% (cosine) of its normal beats, against 0.2% with item1.
+- Record 203 doesn't explain the drop: without it, S PR-AUC is 0.531 (item1), 0.311 (constant) and 0.301 (cosine).
+- Quantization isn't the cause: INT8 minus float averages at most 0.003 on both PR-AUCs.
+
+**Next.** Any new procedure needs its own design and approval before code or training. No arm, epoch count, seed or limit was changed here.
