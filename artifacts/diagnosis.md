@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is unchanged. The first final-model procedure (17 fixed epochs, constant or decaying learning rate) stopped: neither arm passes its floor, item1's OOF numbers turned out to be optimistic, and DS2 wasn't used. A second procedure, with early stopping on separate patients, is designed and approved. No model has been exported to firmware since the old-split baseline.
+> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is unchanged. The first final-model procedure (17 fixed epochs, constant or decaying learning rate) stopped: neither arm passes its floor, item1's OOF numbers turned out to be optimistic, and DS2 wasn't used. The second procedure, early stopping on separate patients, narrowly wins (INT8 OOF S PR-AUC 0.205 against 0.145) and is the chosen one. DS2 is still unused. No model has been exported to firmware since the old-split baseline.
 
 ## Contents
 
@@ -31,6 +31,7 @@ Investigations in the order they were run, each with its outcome:
 - **Final-model procedure design:** a fixed training length for fold and final models, constant against decaying learning rate, and a check that catches a bad final model without DS2. Approved before any code or training.
 - **Final-model procedure results:** stop. Without early stopping on the scored patients, INT8 OOF S PR-AUC falls from 0.284 to 0.145 (constant) and 0.151 (cosine), and V PR-AUC from 0.931 to 0.879 and 0.899. No model is chosen and DS2 is unused.
 - **Final-model procedure 2 design:** early stopping on patients who are never scored, against the constant arm, with a snapshot that separates the effect of early stopping from the cost of fewer patients. Approved before any code or training.
+- **Final-model procedure 2 results:** early stopping on separate patients wins narrowly (INT8 OOF S PR-AUC 0.145 → 0.205, spread 0.055; V PR-AUC 0.879 → 0.900) and all final models pass their checks. S detection on new patients stays poor. DS2 is unused.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -2047,3 +2048,78 @@ So no win means "no large gain", not "no gain". The simulation covers seed noise
 5. Report. DS2 only after a go-ahead.
 
 No arm, stop group, patience, seed or limit is added or changed after seeing a result.
+
+## Final-model procedure 2 results
+
+**Outcome: `separate` wins under the approved rule, narrowly, and all five final models pass their checks.** It is the chosen procedure. DS2 wasn't loaded or scored, and nothing is exported.
+
+**Runs.** `artifacts/dechazal/final2/separate`, seeds 42–46. Before scoring, `scripts/final_checks2.py` confirmed each run's configuration, scored and stop patients, R-R statistics and OOF beats. Full tables: `artifacts/dechazal/final2/final_checks.md`. A separate script reproduced the PR-AUCs, recalls and false alarms.
+
+**Decision** (pooled OOF, INT8):
+
+| Check | constant | separate | Change | Spread | Passed |
+|---|---|---|---|---|---|
+| S PR-AUC gain above the spread | 0.145 ± 0.052 | 0.205 ± 0.055 | +0.060 | 0.055 | **yes** |
+| V PR-AUC drop within the spread | 0.879 ± 0.033 | 0.900 ± 0.025 | +0.020 | 0.033 | **yes** |
+
+**How solid is the win? Not very.** These checks were computed after the decision and don't change it:
+- The margin is 0.005. `separate` is better on 3 of 5 seeds (44, 45, 46) and worse on 42 and 43.
+- The seed-paired gain has a 95% interval of −0.05 to +0.17 (paired t-test, p = 0.21).
+- Leaving out one seed at a time, the rule still passes in three of five cases. It fails without seed 44 or without seed 45.
+
+**Does early stopping help on new patients?** Probably some, but these runs don't prove it. Seed-paired differences:
+
+| Effect | S PR-AUC | V PR-AUC | Log loss |
+|---|---|---|---|
+| Choosing the epoch (`separate` − `separate17`) | +0.056 ± 0.128 | +0.005 ± 0.037 | −0.41 ± 0.44 |
+| Fewer patients (`separate17` − `constant`) | +0.004 ± 0.078 | +0.016 ± 0.026 | +0.36 ± 0.25 |
+| Both | +0.060 ± 0.090 | +0.020 ± 0.054 | −0.05 ± 0.25 |
+
+- The whole average S gain comes with choosing the epoch, but it varies more between seeds than its own size.
+- Fewer patients cost no measurable PR-AUC. They raised the log loss, and choosing the epoch made up for it.
+- Item1's S PR-AUC (0.284) is 0.139 above `constant`. `separate` recovers 0.060 of that. The rest probably reflects item1's unfair choice, or signal lost with the stop group. These runs don't separate the two.
+
+**Operating point** (pooled OOF at each seed's threshold; 44,181 N, 815 S and 3,589 V beats):
+
+| | item1 | constant | separate, mean ± std | **separate, seed 42 (the device model)** |
+|---|---|---|---|---|
+| Threshold | 0.520 | 0.720 | 0.680 ± 0.076 | 0.70 |
+| S beats flagged abnormal | 45.5% | 29.9% | 35.6% ± 5.5 | **36.2%** |
+| V beats flagged abnormal | 90.3% | 86.5% | 85.5% ± 2.9 | **81.6%** |
+| Normal beats flagged | 620 | 883 | 639 ± 197 | **965 (2.2%)** |
+| Precision, abnormal | 0.854 | 0.792 | 0.841 ± 0.045 | **0.770** |
+| +P_S / +P_V | 0.251 / 0.880 | 0.231 / 0.766 | 0.194 / 0.843 | **0.144 / 0.718** |
+| F1 | 0.836 | 0.776 | 0.799 ± 0.036 | **0.750** |
+| F1, threshold from the other four folds | 0.811 | 0.733 | 0.760 ± 0.076 | **0.630** |
+
+- **Seed 42 is the weakest of the five on V PR-AUC, F1 and false alarms.** It is also below `constant`'s seed 42 on S and V PR-AUC. It stays the device model: it was fixed before any run, and picking another seed now would be a choice by luck. OOF scores describe the fold models, not the final model itself.
+- **S detection is poor for every seed.** About two of three S beats from new patients are missed.
+- item1's column is optimistic (see "Final-model procedure results").
+
+**By fold** (mean over seeds, constant → separate):
+
+| Fold | S PR-AUC | V PR-AUC |
+|---|---|---|
+| 0 (209, 203, 215) | 0.069 → 0.123 | 0.724 → 0.812 |
+| 1 (207, 106, 112, 122) | 0.808 → 0.842 | 0.955 → 0.952 |
+| 2 (118, 119, 116, 205) | 0.965 → 0.937 | 0.994 → 0.989 |
+| 3 (220, 208, 230, 115, 114) | 0.720 → 0.689 | 0.999 → 0.997 |
+| 4 (223, 124, 109, 108, 101) | 0.099 → 0.059 | 0.754 → 0.804 |
+
+- The gain is mostly in fold 0. Fold 4 doesn't recover, so item1's 0.353 there wasn't reached without seeing its patients.
+- S PR-AUC without 203: 0.311 (constant), 0.427 (separate). Without 209: 0.166 and 0.178.
+- INT8 minus float averages at most 0.003 on both PR-AUCs.
+
+**Final models:**
+
+| Seed | Unused normal beats flagged (limit 3%) | Accuracy on training beats (limit 0.90) | Stop group's normal beats flagged | Epoch |
+|---|---|---|---|---|
+| **42** | 0.25% | 0.977 | 0.00% | 19 |
+| 43 | 0.38% | 0.966 | 0.00% | 15 |
+| 44 | 0.29% | 0.963 | 0.06% | 8 |
+| 45 | 0.69% | 0.983 | 0.09% | 18 |
+| 46 | 0.53% | 0.933 | 0.01% | 15 |
+
+Fold models stopped at epochs 2–70, so none reached the 100-epoch cap.
+
+**Next.** This was the last training procedure tested on DS1. With the user's go-ahead: one DS2 evaluation of all five seeds with `python scripts/final_ds2.py --final-dir artifacts/dechazal/final2`. Nothing is retuned afterwards. Firmware is a separate step.
