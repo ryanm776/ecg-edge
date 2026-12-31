@@ -67,22 +67,39 @@ def usable(symbols, samples, length):
     return np.array([i for i in inner if symbols[i] in SYMBOL_MAP and half <= samples[i] < length - half], dtype=int)
 
 
-def case_beats(db_dir, case):
-    """(X_spec, X_rr, table) of one recording's usable beats, without those in poor signal."""
-    times, symbols, af, poor = annotations(
-        pd.read_csv(os.path.join(db_dir, "Annotation_Files", f"Annotation_file_{case}.csv"), low_memory=False))
+def early_beats(times, symbols):
+    """Per annotation: is it a beat whose R-R interval is under 0.9 of the median of the 3 to 10 intervals before it?"""
+    positions, early = np.flatnonzero(beat_annotation_mask(symbols)), np.zeros(len(symbols), dtype=bool)
+    rr, valid, start = np.diff(times[positions]), valid_rr_mask(symbols, positions), 0
+    for j in range(len(rr)):
+        if not valid[j]:
+            start = j + 1
+        elif j - start >= 3:
+            early[positions[j + 1]] = rr[j] < 0.9 * np.median(rr[max(start, j - 10):j])
+    return early
+
+
+def case_beats(db_dir, case, rng=None):
+    """(X_spec, X_rr, table) of one recording's usable beats, without those in poor signal. With `rng`, each beat's
+    jittered copy follows it."""
+    df = pd.read_csv(os.path.join(db_dir, "Annotation_Files", f"Annotation_file_{case}.csv"), low_memory=False)
+    times, symbols, af, poor = annotations(df)
     labelled = load_labels(db_dir, case)["time"].to_numpy()
     ecg, cached, _, _ = cached_ecg(db_dir, case, labelled)
     first = max(0, int((labelled.min() - PADDING) * VITAL_FS))
     samples = np.round((np.round(times * VITAL_FS) - first) * FS / VITAL_FS).astype(int)
     if np.abs(samples[np.isin(symbols, list("NSV"))] - cached).max() > 1:
         raise ValueError(f"case {case}: label samples differ from the checked ones")
-    spec, rr, _, _, kept = extract_beats_from_record(bandpass_filter(ecg, FS), FS, samples, symbols, str(case))
-    rows = usable(symbols, samples, len(ecg))
+    spec, rr, _, _, kept = extract_beats_from_record(bandpass_filter(ecg, FS), FS, samples, symbols, str(case),
+                                                  augment=rng is not None, rng=rng)
+    rows = np.repeat(usable(symbols, samples, len(ecg)), 1 if rng is None else 2)
     if list(symbols[rows]) != kept:
         raise ValueError(f"case {case}: usable beats differ from the extracted ones")
     good = ~poor[rows]
-    table = pd.DataFrame({"case": case, "symbol": symbols[rows], "af": af[rows]})[good].reset_index(drop=True)
+    rhythm = dict(zip(df["time_second"].astype(float), df["rhythm_label"].fillna("")))
+    table = pd.DataFrame({"case": case, "symbol": symbols[rows], "af": af[rows],
+                          "rhythm": [rhythm[t] for t in times[rows]],
+                          "early": early_beats(times, symbols)[rows]})[good].reset_index(drop=True)
     if not good.any():
         return None, None, table
     return np.array(spec, dtype=np.float32)[good][..., np.newaxis], np.array(rr, dtype=np.float32)[good], table

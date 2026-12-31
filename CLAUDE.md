@@ -29,6 +29,7 @@ python scripts/train_cv.py --seeds 42 --classes nsv --normalize-rr --stop-on sep
 python scripts/final_checks2.py   # read-only, DS1 only: procedure 2's decision and final-model checks, ~1 min -> artifacts/dechazal/final2/
 python scripts/demo_threshold.py  # read-only on the runs: the demo model's 0.25 threshold from DS1 OOF, with its checks, ~1 min -> artifacts/dechazal/demo/threshold.json
 python scripts/check_vitaldb.py   # read-only, no model: are VitalDB's labels and ECGs fit for a final test? ~10 min and ~10 GB of downloads the first time (keeps ~0.8 GB in data/vitaldb), ~1 min after -> artifacts/dechazal/vitaldb/
+python scripts/train_combined.py --stage split|build|train|select|test  # MIT-BIH + VitalDB model, stages in this order (train once per --seed 42 43 44; test only once) -> artifacts/dechazal/combined/
 python scripts/final_vitaldb.py   # MIT-BIH threshold and checks of the final candidate, no model on VitalDB, ~2 min -> artifacts/dechazal/final_vitaldb/candidate.json (--test scored VitalDB once and now refuses)
 pytest                            # fast tests, ~30 s, no network/data needed (pytest.ini deselects the `slow` marker)
 pytest -m slow                    # the 12 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/

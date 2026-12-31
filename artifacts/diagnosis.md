@@ -2398,3 +2398,50 @@ INT8, 369 patients, outside AF: 405,582 N, 25,703 S and 13,063 V beats. Brackets
 - The misses aren't from one patient: the five worst have 37% of them.
 
 **VitalDB is now used up as a test set** for these models and for the demo model.
+
+## Combined-data model design
+
+Written on 2026-12-31 and committed before any training. Code: `scripts/train_combined.py`. The user approved training on part of the new data and testing on the rest. Two independent reviewers then examined the plan, and the changes they led to are marked (R).
+
+**Goal.** Miss as few abnormal beats as possible at an acceptable false-alarm rate, with one test that can be defended.
+
+**What went wrong before.** Thresholds set on MIT-BIH didn't carry over to other databases. Results varied by seed. The loss counted an error on a normal beat three times as much as one on an abnormal beat. S labels weren't examined before the VitalDB test.
+
+**Patients.** The 444 usable VitalDB patients are divided at random by patient, stratified by their V, S and AF beats (`combined/split.csv`, fixed seed):
+
+| Part | VitalDB patients | MIT-BIH | Use |
+|---|---|---|---|
+| fit | 159 | folds 0 to 2, 201 and 202 | training |
+| stop | 40 | fold 4 | choosing the epoch |
+| select | 68 | none | threshold and choice of model |
+| test | 177 | none | one test |
+
+MIT-BIH fold 3 is held out and only reported. INCART isn't used at all, because CLAUDE.md rules out scoring it again (R).
+
+**Labels.**
+- **AF** is left out of training, selection and the decision, except that V beats in AF are trained on (R). Its other beats are irregular but would be called normal, which could teach the model that early beats are normal.
+- **S beats in SND or AVB rhythm that aren't early** are left out in the same way (R). "Early" means an R-R interval under 0.9 of the median of the 3 to 10 before it. On the patients outside the test, SND's S beats come at the normal time (median ratio 1.00, 5% early, 3% late), in regular runs at about 61 bpm. A beat's timing hardly separates them from normal beats.
+- **This exclusion raises the S result, and it was proposed after S had failed.** So the rate over all S beats is always printed beside it.
+- S beats in SVTA stay in training and in the decision.
+
+**Training.** The same bn_folded N/S/V network with normalized R-R features, and equal loss weights. At most 600 normal beats per recording, drawn at random. The stopping loss counts each class of each database equally (R). Seeds 42, 43 and 44, with no cross-validation.
+
+**Selection,** on the select patients, INT8:
+- Each model's threshold is the lowest INT8 level that flags at most 10% of normal beats. MIT-BIH doesn't constrain it (R): two or three of its records would raise it for everyone.
+- The candidate is the model with the lowest mean of its V and S miss rates. **The earlier demo model takes part,** with a threshold set by the same rule (R). If retraining doesn't help, the selection can say so.
+- With 68 patients this choice is close to a coin flip between similar models (R). It isn't evidence that one is better.
+
+**Test, once,** on the 177 test patients, pooled over the deciding beats:
+
+| | Required (user) | Strict (R) |
+|---|---|---|
+| V beats flagged | at least 90% | at least 95% |
+| S beats flagged | at least 80% | at least 85% |
+| Normal beats flagged | at most 15% | at most 15% |
+
+- **Meeting "required" makes the candidate the final model.** Whether it also meets "strict" is reported just as prominently. Both reviewers advised 95% for V, because the old model with a new threshold would probably pass at 90%.
+- **Fewer misses than the comparator** is claimed only if the 95% interval of the difference, from resampling patients, is below zero. The comparator is the demo model, or the best new model if the demo model is the candidate.
+- Reported and never deciding: all S beats, early S, SVTA, the left-out S beats, AF, per-patient means and intervals.
+- If the candidate fails, no other model or threshold is tried on these patients.
+
+**What the result can support.** "Patients this model never trained on or was tuned on, from a database whose earlier pooled results influenced the design." It isn't external validation: training and test patients come from the same hospital, in segments that software picked as suspicious.
