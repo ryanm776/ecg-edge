@@ -2427,7 +2427,7 @@ MIT-BIH fold 3 is held out and only reported. INCART isn't used at all, because 
 **Training.** The same bn_folded N/S/V network with normalized R-R features, and equal loss weights. At most 600 normal beats per recording, drawn at random. The stopping loss counts each class of each database equally (R). Seeds 42, 43 and 44, with no cross-validation.
 
 **Selection,** on the select patients, INT8:
-- Each model's threshold is the lowest INT8 level that flags at most 10% of normal beats. MIT-BIH doesn't constrain it (R): two or three of its records would raise it for everyone.
+- Each model's threshold is the lowest INT8 level that flags at most 10% of normal beats (amended below). MIT-BIH doesn't constrain it (R): two or three of its records would raise it for everyone.
 - The candidate is the model with the lowest mean of its V and S miss rates. **The earlier demo model takes part,** with a threshold set by the same rule (R). If retraining doesn't help, the selection can say so.
 - With 68 patients this choice is close to a coin flip between similar models (R). It isn't evidence that one is better.
 
@@ -2445,3 +2445,5 @@ MIT-BIH fold 3 is held out and only reported. INCART isn't used at all, because 
 - If the candidate fails, no other model or threshold is tried on these patients.
 
 **What the result can support.** "Patients this model never trained on or was tuned on, from a database whose earlier pooled results influenced the design." It isn't external validation: training and test patients come from the same hospital, in segments that software picked as suspicious.
+
+**Amendment, before any model had finished training and before any test patient was scored.** The code was rehearsed with a throwaway one-epoch model, with the stop patients in place of the test patients. A threshold set at 10% on the 68 select patients flagged 18% of the stop patients' normal beats, and 22% for the demo model. A few patients can move the rate that much. So the threshold is now set on the stop and select patients together (108 patients), at the same 10%. The choice between models still uses the select patients only, because the new models' epochs were chosen on the stop patients.

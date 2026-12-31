@@ -5,7 +5,8 @@ Run the stages in order. Each reads what the one before it wrote under <out-dir>
   --stage split    divides the VitalDB patients into fit, stop, select and test -> split.csv
   --stage build    extracts the fit and stop beats -> <work-dir>/beats.npz
   --stage train    trains the model of --seed -> cv/seed<seed>/
-  --stage select   sets each model's threshold and picks one, on the select patients -> candidate.json
+  --stage select   sets each model's threshold on the stop and select patients and picks one on the select patients
+                   -> candidate.json
   --stage test     scores the test patients once -> test_results.json, which also locks the stage
 """
 from __future__ import annotations
@@ -233,8 +234,9 @@ def stage_select(args):
 
     runs = model_runs(args)
     beats = score_sides(args, "select", runs)
-    normal = (decisive(beats) & (beats["symbol"] == "N")).to_numpy()
-    thresholds = {name: lowest_threshold(beats[name].to_numpy(), normal) for name in runs}
+    both = pd.concat([beats, score_sides(args, "stop", runs)], ignore_index=True)
+    normal = (decisive(both) & (both["symbol"] == "N")).to_numpy()
+    thresholds = {name: lowest_threshold(both[name].to_numpy(), normal) for name in runs}
     selection = {name: {"threshold": t, **rates(beats, name, t)} for name, t in thresholds.items()}
     X_spec, X_rr, labels = mitbih_beats(MIT_REPORT, args.data_dir, fit=False)
     for name in (n for n in runs if n != "demo"):
