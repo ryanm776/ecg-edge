@@ -4,21 +4,25 @@ A small 2D CNN that classifies MIT-BIH [4, 5] heartbeats on an ESP32-S3. It take
 a spectrogram and five R-R timing features, and is trained with focal loss [3]. The model is quantized
 to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite Micro [2].
 
-> **Status.** The model is trained and has had its one evaluation on the de Chazal test set [10]. It
-> isn't on the device yet. The experiment log, with every result, is
-> [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
+> **Status.** The demo model is chosen and tested on the de Chazal test set [10]. It isn't on the device
+> yet. The experiment log, with every result, is [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
 
-**Final test result** (INT8 model, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
+**Test results** (INT8, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
 
-| | Flagged as abnormal |
-|---|---|
-| Ventricular (V) beats | 89.3% of 3,219 |
-| Supraventricular (S) beats | 25.3% of 1,836 |
-| Normal beats (false alarms) | 0.64% of 44,218 |
+| | Demo model | Tested alternative |
+|---|---|---|
+| Ventricular (V) beats flagged abnormal, of 3,219 | 96.8% | 89.3% |
+| Supraventricular (S) beats flagged abnormal, of 1,836 | 72.7% | 25.3% |
+| Normal beats flagged (false alarms), of 44,218 | 3.9% | 0.64% |
+| Precision | 0.721 | 0.922 |
+| F1 | 0.792 | 0.770 |
 
-Precision is 0.922, recall 0.661 and F1 0.770. Over five seeds, F1 is 0.781 ± 0.048. The model detects V
-beats well and misses about three of four S beats. One patient (record 232) has 75% of the test set's S
-beats. This is not a medical device.
+- **The demo model was chosen after seeing these results,** because missing an abnormal beat is worse than a
+  false alarm here. Its scores may therefore be slightly optimistic. The alternative was fixed before its test.
+- Results vary between training seeds. Over five seeds, the demo configuration misses 606 to 1,585 of the
+  5,055 abnormal beats.
+- One patient (record 232) has 75% of the test set's S beats.
+- This is not a medical device.
 
 What works today:
 
@@ -257,8 +261,8 @@ Caveats:
 - **Each fold model early-stops on the fold that it then scores,** so the out-of-fold estimate is
   optimistic. This is standard non-nested cross-validation. Training every model for a fixed 17 epochs
   instead, with no early stopping, lowers INT8 out-of-fold PR-AUC from 0.284 to 0.145 for S and from
-  0.931 to 0.879 for V (`artifacts/diagnosis.md`, "Final-model procedure results"). The chosen procedure,
-  `--stop-on separate`, early-stops on patients who are neither trained on nor scored: 0.205 for S and
+  0.931 to 0.879 for V (`artifacts/diagnosis.md`, "Final-model procedure results"). The option
+  `--stop-on separate` early-stops on patients who are neither trained on nor scored: 0.205 for S and
   0.900 for V.
 - **The threshold moves from fold models to the final model.** It is chosen on fold models trained on
   about 80% of DS1 and applied to a final model trained on all of it, so the final model's score
