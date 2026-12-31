@@ -61,7 +61,7 @@ CV_FOLDS = [
     ["223", "124", "109", "108", "101"],
 ]
 
-# Final model on all of MIT-BIH (train_cv.py --train-set mitbih; diagnosis.md, "Recall-first final model design"). DS2 is
+# Final model on all of MIT-BIH (train_cv.py --train-set mitbih; diagnosis.md, "Attempt 1"). DS2 is
 # training data here, so such a model must never be scored on it. Each fold is the DS1 fold plus DS2 records: at least
 # 1,200 V and 170 S beats per fold. 201 and 202 are one patient and always train.
 MITBIH_RECORDS = DS1_RECORDS + DS2_RECORDS

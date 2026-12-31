@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Recall-first final model: threshold, checks and the one INCART test (diagnosis.md, "Recall-first final model design").
+"""Recall-first final model: threshold, checks and the one INCART test (diagnosis.md, "Attempt 1").
 
 Without --test it uses MIT-BIH only: each seed's threshold flags 95% of V beats in the pooled OOF scores, and the
 deployed seed must pass the checks that allow the test. It writes <final-dir>/thresholds.json.

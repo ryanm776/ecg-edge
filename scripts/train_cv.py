@@ -33,7 +33,7 @@ early-stops on fold k+1 and never trains on it, so the fold that is scored affec
 final model trains on folds 0-3 and 201, and stops on fold 4. Each fold model is also scored as it was after epoch 17
 (oof_epoch17.npz), which separates the effect of choosing the epoch from the cost of fewer patients.
 
-`--train-set mitbih` (diagnosis.md, "Recall-first final model design") runs procedure 2 over DS1 and DS2 together, in
+`--train-set mitbih` (diagnosis.md, "Attempt 1") runs procedure 2 over DS1 and DS2 together, in
 train.MITBIH_FOLDS. Its models must never be scored on DS2.
 Writes <artifacts-dir>/cv/<variant>_seed<S>/ per seed and <artifacts-dir>/cv_comparison.{csv,md} plus
 cv_comparison_seeds.csv over all runs found there. In the tables, `int8_val`/`float_val` and `val_f1` refer

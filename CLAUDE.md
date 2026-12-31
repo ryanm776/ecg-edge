@@ -25,11 +25,14 @@ python scripts/rhythm_fp.py       # read-only: normal-beat false positives by an
 python scripts/check_incart.py    # read-only: the five INCART checks that must pass before training on it, ~1.5 min -> artifacts/dechazal/stage2/item6/
 python scripts/train_cv.py --seeds 42 --classes nsv --normalize-rr --fixed-epochs 17 --lr-schedule constant --no-ds2 --artifacts-dir artifacts/dechazal/final/constant  # final-model procedure: no early stopping, DS2 never loaded (other arm: cosine)
 python scripts/final_checks.py    # read-only, DS1 only: decision, floor and final-model checks on the ten final runs, ~1 min -> artifacts/dechazal/final/ (exits 1 if nothing passes, as now)
-python scripts/train_cv.py --seeds 42 --classes nsv --normalize-rr --stop-on separate --no-ds2 --artifacts-dir artifacts/dechazal/final2/separate  # final-model procedure 2, whose seed 42 is the demo model: early stopping on a fold that is neither trained on nor scored
+python scripts/train_cv.py --seeds 42 --classes nsv --normalize-rr --stop-on separate --no-ds2 --artifacts-dir artifacts/dechazal/final2/separate  # final-model procedure 2, whose seed 42 is an earlier demo model: early stopping on a fold that is neither trained on nor scored
 python scripts/final_checks2.py   # read-only, DS1 only: procedure 2's decision and final-model checks, ~1 min -> artifacts/dechazal/final2/
-python scripts/demo_threshold.py  # read-only on the runs: the demo model's 0.25 threshold from DS1 OOF, with its checks, ~1 min -> artifacts/dechazal/demo/threshold.json
+python scripts/demo_threshold.py  # read-only on the runs: an earlier demo model's 0.25 threshold from DS1 OOF, with its checks, ~1 min -> artifacts/dechazal/demo/threshold.json
+python scripts/check_vitaldb.py   # read-only, no model: are VitalDB's labels and ECGs fit for a final test? ~10 min and ~10 GB of downloads the first time (keeps ~0.8 GB in data/vitaldb), ~1 min after -> artifacts/dechazal/vitaldb/
+python scripts/train_combined.py --stage split|build|train|select|test  # MIT-BIH + VitalDB model, stages in this order (train once per --seed 42 43 44; test only once) -> artifacts/dechazal/combined/
+python scripts/final_vitaldb.py   # MIT-BIH threshold and checks of the final candidate, no model on VitalDB, ~2 min -> artifacts/dechazal/final_vitaldb/candidate.json (--test scored VitalDB once and now refuses)
 pytest                            # fast tests, ~30 s, no network/data needed (pytest.ini deselects the `slow` marker)
-pytest -m slow                    # the 12 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
+pytest -m slow                    # the 13 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
 pytest -m ""                      # all tests
 ```
 
@@ -55,7 +58,7 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - **Carried configuration:** nsv_matched (N 0.75 / S 0.25 / V 0.25) + `--normalize-rr`, R-R lookback 10, seeds 42–46. Its runs in `stage2/item1_207_fix` are the reference for later items.
 - **Done:** steps 1–3b, item 1, and item 4 (global average pooling: no gain, Flatten stays), and item 5 (AF/flutter false positives: a known limitation in some patients, mainly from R-R timing). Items 2 and 3 were dropped before any run.
 - **Item 6 (done):** INCART patients in training only, against a repeated-DS1 control (`--extra-train incart` / `repeat`): no detectable gain, so item1 stays. SVDB was left out.
-- **Stage 2 is finished.** No more tuning on DS1 OOF. The final-model procedures and the one DS2 evaluation are done, and the demo model is chosen (see below). Next is firmware, a separate decision by the user.
+- **Stage 2 is finished.** No more tuning on DS1 OOF. The final-model procedures and the one DS2 evaluation are done, and the final model is chosen (see below). Firmware is a separate decision by the user.
 - The threshold stays on `abnormal_score` (1 − P(N)). Report +P for S and V for every multiclass run.
 - Multiclass is N/S/V only (F and Q are dropped); say so in the README wherever results are compared with the literature.
 
@@ -67,18 +70,22 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - Make the decision table with `scripts/compare_oof.py`, using the previous step's runs as the reference. The INT8 rows decide. For 2a, run it once per weighting row, with that row's binary run as the reference. Its P(S)/P(V) AUCs and S<->V counts are descriptive only, and its INT8-minus-float table is the quantization check.
 - Report each step's results to the user before starting the next one.
 
-**Demo model (user's decision, 2026-12-31, replaces item1):** procedure 2's seed 42 model, `artifacts/dechazal/final2/separate/cv/bn_folded_seed42` (INT8, needs its `rr_norm.json`), at threshold **0.25** from `artifacts/dechazal/demo/threshold.json`, not the run's own 0.70. 0.25 catches 95% of V beats on DS1 OOF. The model and the target were chosen after seeing DS2, so say that wherever its DS2 scores are quoted: V beats flagged 97.3%, S 65.0%, normal 2.9%, F1 0.813. It misses more abnormal beats than item1 (728 against 606). Both run dirs are gitignored and exist only on this computer: don't delete or overwrite them. Details: diagnosis.md, "Demo model, revised".
+**Final model, also the demo model (user, 2026-12-31):** `artifacts/dechazal/combined/final_model`, INT8, threshold **0.117**, needs its `rr_norm.json`. It is seed 43 of `scripts/train_combined.py`, trained on MIT-BIH and part of VitalDB. One test on 177 held-out VitalDB patients: V 99.9%, S 94.9%, normal 12.1%, PR-AUC 0.916.
+- Wherever these are quoted, say that AF and the slow-rhythm S beats are left out (all S: 75.5%), and that the test patients come from the same hospital as part of the training data.
+- It is the third attempt. The first two failed on INCART and VitalDB. Keep them on record (diagnosis.md, "Final model: summary").
+- "Demo model" in `final_mitbih.py`, `final_vitaldb.py`, `train_combined.py` and their results means an earlier one: `final2/separate/cv/bn_folded_seed42` at 0.25.
 
-**Recall-first final model: failed, not used.** Procedure 2 on all 44 MIT-BIH records (`train_cv.py --train-set mitbih`, `artifacts/dechazal/final_mitbih`), tested once on INCART with `scripts/final_mitbih.py --test` on 2026-12-31. Seed 42 flags 91.7% of V beats (needed 95%) and 3.8% of normal beats. Seed 43 meets both limits but must not be adopted, because that would be a choice on the test set.
-- The demo model on INCART, threshold fixed beforehand: V 95.8%, S 97.2%, normal 12.2%.
-- INCART is used up: don't score it again, delete `incart_results.json` (the lock), or tune anything on it. Descriptive questions can use `final_mitbih/cv/incart_*.npz`.
-- `--train-set mitbih` models train on DS2, so never score them on DS2. This is the only exception to the DS2 rules above.
+**No test set is left.** DS2, INCART and VitalDB are used up. Don't score them again, tune on them, or delete the locks: `ds2_seeds.csv`, `incart_results.json`, `vitaldb_results.json`, `test_results.json`. A new model needs new test patients.
+- Descriptive questions can use the saved scores: each run's `ds2_predictions.npz`, `final_mitbih/cv/incart_*.npz`, `data/vitaldb/final_scores.pkl`, `data/combined/test_scores.pkl`.
+- Models of `--train-set mitbih` and `train_combined.py` train on DS2 records, so never score them on DS2.
+- Read VitalDB's ECG from the `.vital` files: the web API's CSV tracks are up to 1 s off the labels.
+- The run folders under `artifacts/dechazal/*/cv/` are gitignored and exist only on this computer: don't delete or overwrite them.
 
-**Parked:** Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
+**Parked:** AF handling (diagnosis.md, "Parked: atrial fibrillation"), Pan-Tompkins, DS2 sensitivity analysis, pruning, firmware header regeneration, calibration sweep, and fair QAT.
 
 **Final-model procedure, first attempt: stopped.** 17 fixed epochs for fold and final models, constant or cosine learning rate (`artifacts/dechazal/final`). Neither arm passes the S and V floor, so no model is chosen. item1's OOF numbers are optimistic because its folds early-stop on the patients they are scored on: don't quote them as expected performance on new patients, and don't use them as the floor for a procedure without that advantage.
 
-**Final-model procedure 2: won on DS1, and its seed 42 is the demo model at a lower threshold.** `--stop-on separate` (`artifacts/dechazal/final2/separate`): each fold model stops on the next fold, and the final model stops on fold 4. It beats the constant arm narrowly (INT8 OOF S PR-AUC 0.205 vs. 0.145, spread 0.055), and all final models pass. Quote these OOF numbers, not item1's, as the DS1 estimate for new patients.
+**Final-model procedure 2: won on DS1. Its seed 42, at a lower threshold, was an earlier demo model.** `--stop-on separate` (`artifacts/dechazal/final2/separate`): each fold model stops on the next fold, and the final model stops on fold 4. It beats the constant arm narrowly (INT8 OOF S PR-AUC 0.205 vs. 0.145, spread 0.055), and all final models pass. Quote these OOF numbers, not item1's, as the DS1 estimate for new patients.
 - Seed 42 is its reported model, fixed before any run. Keep its runs and its 0.70 results unchanged: they are the pre-fixed evaluation.
 - No more training procedures are tested on DS1.
 - DS2 was evaluated once, on 2026-12-31 (diagnosis.md, "Final DS2 evaluation"). Seed 42: F1 0.770, V beats flagged 89.3%, S 25.3%, normal 0.64%. Don't score DS2 again, delete `ds2_seeds.csv` (the lock), or tune anything on this result. Descriptive questions can use each run's `ds2_predictions.npz`.

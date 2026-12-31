@@ -1,6 +1,6 @@
 # ECG classifier: investigation and experiment log
 
-> **Current status:** Stage 2 is finished. The configuration carried forward is nsv_matched (N/S/V, weights N 0.75 / S 0.25 / V 0.25, 10-interval lookback) with `--normalize-rr`, on features with the record 207 fix (`stage2/item1_207_fix`). Items 2 and 3 of "Remaining Stage 2 plan" were dropped before any run, and item 4 (global average pooling instead of Flatten) didn't win, so item1 is unchanged. Item 5 is done: AF and flutter stay a known limitation. Item 6 (INCART patients in training only) gave no detectable gain, so item1 is unchanged. The first final-model procedure (17 fixed epochs, constant or decaying learning rate) stopped: neither arm passes its floor, item1's OOF numbers turned out to be optimistic, and DS2 wasn't used. The second procedure, early stopping on separate patients, narrowly wins on DS1 (INT8 OOF S PR-AUC 0.205 against 0.145). In its one DS2 evaluation, seed 42 flags 89% of V beats, 25% of S beats and 0.64% of normal beats. **The demo uses that model at a lower threshold, 0.25**, which flags 97% of V beats, 65% of S beats and 2.9% of normal beats. That was decided after seeing DS2, and replaces an earlier choice of item1 (last two sections). A recall-first redesign is parked. The recall-first final model, trained on all of MIT-BIH, failed its one INCART test (last section), so the demo model stays. Firmware is a separate decision. No model has been exported to firmware since the old-split baseline.
+> **Current status:** The final model is chosen and is also the demo model: `artifacts/dechazal/combined/final_model`, threshold 0.117. It passed its one test ("Final model: summary"). Stage 2 and the earlier final-model procedures, which tuned on MIT-BIH alone, are finished, and their sections are kept as the record. DS2, INCART and VitalDB are used up as test sets. AF is parked. Firmware is a separate decision, and no model has been exported to it since the old-split baseline.
 
 ## Contents
 
@@ -33,10 +33,7 @@ Investigations in the order they were run, each with its outcome:
 - **Final-model procedure 2 design:** early stopping on patients who are never scored, against the constant arm, with a snapshot that separates the effect of early stopping from the cost of fewer patients. Approved before any code or training.
 - **Final-model procedure 2 results:** early stopping on separate patients wins narrowly (INT8 OOF S PR-AUC 0.145 → 0.205, spread 0.055; V PR-AUC 0.879 → 0.900) and all final models pass their checks. S detection on new patients stays poor.
 - **Final DS2 evaluation:** the one test-set result. Seed 42: F1 0.770, V beats flagged 89.3%, S 25.3%, normal 0.64%. V detection carries over to new patients, S detection doesn't.
-- **Demo model (superseded):** item1's seed 42 model, chosen after seeing DS2 because missed beats matter more than false alarms. It misses 12% of abnormal beats and flags 3.9% of normal beats. A recall-first redesign is parked.
-- **Recall-first final model design:** procedure 2 on all 44 MIT-BIH records, a threshold that flags 95% of V beats, and one INCART test. Written before any code or training.
-- **Recall-first final model results:** it fails. Seed 42 flags 91.7% of V beats on INCART (needed 95%) and 3.8% of normal beats. The demo model stays.
-- **Demo model, revised:** procedure 2's seed 42 model at threshold 0.25, set on DS1 to catch 95% of V beats. On DS2 it misses 14% of abnormal beats and flags 2.9% of normal beats.
+- **Final model, also the demo model:** the third attempt, trained on MIT-BIH and part of VitalDB. On 177 held-out VitalDB patients it flags 99.9% of V beats, 94.9% of S beats and 12.1% of normal beats, with AF and slow-rhythm S beats left out. Two earlier attempts failed their tests. See "Final model: summary" and the sections after it.
 
 > **Old split.** "Float → INT8 gap" and "Validation/test mismatch" use the old hand-picked train/val/test split, as does every committed file directly under `artifacts/` (model, `metrics.json`, `variant_comparison.*`, …). Everything from "de Chazal split results" on uses the de Chazal split; those results are in `artifacts/dechazal/` (see README.md, "Data split").
 
@@ -2171,136 +2168,142 @@ DS2 has 44,218 N, 1,836 S and 3,219 V beats from 22 records.
 
 **Next.** DS2 is used up for this model. Firmware is a separate decision.
 
-## Demo model: item1, chosen after the DS2 results
+## Final model: summary
 
-**Decision (user, 2026-12-31).** The demo uses item1's final model: `stage2/item1_207_fix/cv/bn_folded_seed42`, INT8, threshold 0.45. The procedure 2 model (`final2/separate`) is kept as a tested alternative and isn't adopted.
+**The final model, which is also the demo model (user, 2026-12-31), is `artifacts/dechazal/combined/final_model`.** INT8, threshold 0.117, trained on MIT-BIH and part of VitalDB. It passed its one test on 177 held-out VitalDB patients. It is the third attempt, and the first two failed:
 
-**This breaks a rule set beforehand.** The design said that nothing is changed after seeing DS2. The choice was made after both models' DS2 results were known, and because of the missed beats seen there. So item1's DS2 scores below may be slightly optimistic, and they can't be quoted as those of a model chosen without the test set.
+| Attempt | Trained on | Tested once on | V flagged | Normal flagged | Limits set beforehand | Outcome |
+|---|---|---|---|---|---|---|
+| 1. Seed 42 at 0.35 | MIT-BIH, 44 records | INCART, 31 patients | 91.7% | 3.8% | V 95%, N 10% | failed |
+| 2. Seed 43 at 0.30 | same runs | VitalDB, 369 patients | 92.3% | 0.59% | V 95%, N 10% | failed |
+| **3. Seed 43 at 0.117** | MIT-BIH and 159 VitalDB patients | VitalDB, 177 other patients | **99.9%** | **12.1%** | V 90%, S 80%, N 15% | **passed** |
 
-**Why.** For this use, a missed abnormal beat is worse than a false alarm. Every threshold so far maximizes F1, which doesn't express that. The question should have been settled before the threshold rule was fixed.
+The limits changed between attempts 2 and 3, after two failures. The third model also meets 95% for V, but its false alarms are over the earlier 10% limit.
 
-DS2, INT8, seed 42 of each (the seed fixed beforehand, not picked by score):
+**What we learned.**
+- **The threshold was the main problem.** Set on MIT-BIH, it didn't carry over to other databases. With a threshold set on VitalDB patients, even the earlier demo model passes the third test's limits.
+- **Look at the labels before testing.** Many of VitalDB's S beats are slow, regular rhythms or AF, which MIT-BIH treats differently.
+- **One seed proves little.** On INCART, attempt 1's three seeds flagged from 3.8% to 13.6% of normal beats.
 
-| | **item1 (demo)** | final2/separate |
-|---|---|---|
-| Threshold | 0.45 | 0.70 |
-| V beats flagged abnormal | **96.8%** | 89.3% |
-| S beats flagged abnormal | **72.7%** | 25.3% |
-| Abnormal beats missed (of 5,055) | **606 (12.0%)** | 1,714 (33.9%) |
-| Normal beats flagged (of 44,218) | 1,724 (3.9%) | **284 (0.64%)** |
-| Precision, abnormal | 0.721 | **0.922** |
-| F1, abnormal | 0.792 | 0.770 |
-| PR-AUC, abnormal | 0.888 | 0.890 |
-| Se_V / +P_V | 0.838 / 0.855 | 0.851 / 0.950 |
-| Se_S / +P_S | 0.657 / 0.399 | 0.233 / 0.577 |
+This section and the ones below replace longer write-ups. The full designs, as committed before each test, are in this file at commit `0402083`.
 
-- The two rank beats about equally well, so the gap is probably mostly the threshold. They weren't compared at matching thresholds.
-- item1 varies between seeds too: 606–1,585 missed beats and 328–1,724 false alarms. Seed 42 has the fewest misses and the most false alarms of the five.
-- Records 222, 202 and 219 cause 69% of item1's false alarms (581, 339 and 275).
+## Earlier demo models
 
-**Known weaknesses of the demo model:**
-- Its DS1 OOF scores are inflated (see "Final-model procedure results"). Don't quote them as expected performance.
-- Its threshold comes from those same fold models, which stopped on the patients they were scored on, so it is less trustworthy than procedure 2's.
+Both were chosen after seeing DS2, because a missed beat matters more here than a false alarm. So their DS2 scores may be optimistic. DS2, INT8, seed 42:
 
-**Parked: a recall-first redesign.** Before any training or scoring:
-1. State the goal as a target, for example a minimum share of V beats caught, and the highest acceptable false-alarm rate.
-2. Choose the threshold from that target on DS1, not from F1. Use fold models that don't stop on the patients they are scored on.
-3. Test once on patients not used so far. DS2 is used up. SVDB is a candidate, because it was left out of training. Whether its recordings suit this model hasn't been checked.
-4. Decide beforehand whether alerts are per beat or per pattern of beats, since that changes which false-alarm rate is acceptable.
-
-## Demo model, revised: procedure 2 at a lower threshold
-
-**Decision (user, 2026-12-31).** The demo uses `final2/separate/cv/bn_folded_seed42`, INT8, at threshold **0.25**. This replaces item1 (previous section). `scripts/demo_threshold.py` computes the threshold and every number for it below, and writes `artifacts/dechazal/demo/threshold.json`. The run itself and its 0.70 result are unchanged.
-
-**Why.** Most of the gap between the two models was the threshold. When procedure 2's threshold is lowered until its DS2 false alarms match item1's (about 1,724), it misses about 605 abnormal beats, against item1's 606. Its DS1 estimate and threshold are more trustworthy, because its fold models never stopped on the patients they were scored on.
-
-**How 0.25 was set.** It is the highest threshold that flags 95% of V beats on seed 42's pooled DS1 OOF scores, rounded down to 0.01. The matched DS2 threshold (about 0.20) isn't used, because it was read off the test set.
-
-**What was chosen after seeing DS2:** the model, the switch away from F1, and the 95% target. So the DS2 column describes this model and isn't an untouched test.
-
-| INT8, seed 42 | DS1 OOF, 0.25 | DS2, 0.25 (demo) | DS2, 0.70 | DS2, item1, 0.45 |
-|---|---|---|---|---|
-| V beats flagged abnormal | 95.0% | **97.3%** | 89.3% | 96.8% |
-| S beats flagged abnormal | 60.7% | **65.0%** | 25.3% | 72.7% |
-| Abnormal beats missed | 499 (11.3%) | **728 (14.4%)** | 1,714 (33.9%) | 606 (12.0%) |
-| Normal beats flagged | 4,446 (10.1%) | **1,267 (2.9%)** | 284 (0.64%) | 1,724 (3.9%) |
-| Precision, abnormal | 0.468 | **0.774** | 0.922 | 0.721 |
-| F1, abnormal | 0.612 | **0.813** | 0.770 | 0.792 |
-
-- **It misses 122 more abnormal beats than item1** and raises 457 fewer false alarms. Both changes come from where the threshold sits.
-- **False alarms depend on the patient.** Records 203 and 118 cause 87% of the DS1 false alarms. On DS2, record 222 causes 42%.
-- **The final-model checks pass again at 0.25:** 2.2% of unused normal beats flagged (limit 3%), 0.90% in the stop group, accuracy 0.977 on training beats.
-
-**Still parked:** the recall-first redesign (previous section). A result that can be quoted as untouched needs patients not used so far. No firmware was exported, and the firmware doesn't yet apply the model's R-R normalization.
-
-## Recall-first final model design
-
-Written on 2026-12-31, before any training. The user chose the training patients, the 95% V target and the false-alarm limit beforehand.
-
-**The question.** Does a model trained on twice as many patients catch at least 95% of V beats on patients nobody has tested on, while flagging at most 10% of normal beats?
-
-**What changes from the demo model:** only the training patients. Everything else is procedure 2's configuration (`--stop-on separate`). Rerunning procedure 2 on DS1 with the same seed would give no new model.
-
-**Training patients: all 44 MIT-BIH records.** DS2 is used up as a test set, so it becomes training data here.
-- These models can never be tested on DS2, and their results can't be compared with papers that report DS2.
-- `train.MITBIH_FOLDS` adds 4 or 5 DS2 records to each DS1 fold, from label counts only:
-
-| Fold | DS2 records added | S beats | V beats |
+| | item1, 0.45 (first) | Procedure 2, 0.25 (second) | Procedure 2, 0.70 (fixed before DS2) |
 |---|---|---|---|
-| 0 | 233, 111, 231, 117 | 397 | 1,442 |
-| 1 | 200, 212, 234, 103 | 190 | 1,557 |
-| 2 | 232, 221, 214, 113 | 1,487 | 1,292 |
-| 3 | 222, 213, 121, 123 | 346 | 1,260 |
-| 4 | 228, 210, 100, 219, 105 | 176 | 1,238 |
+| V beats flagged | 96.8% | 97.3% | 89.3% |
+| S beats flagged | 72.7% | 65.0% | 25.3% |
+| Normal beats flagged | 3.9% | 2.9% | 0.64% |
+| Abnormal beats missed (of 5,055) | 606 | 728 | 1,714 |
+| Precision / F1, abnormal | 0.721 / 0.792 | 0.774 / 0.813 | 0.922 / 0.770 |
 
-- 201 and 202 are the same patient. Both always train and are never scored.
-- As in procedure 2, the final model trains on folds 0-3 plus 201 and 202 (34 records). Fold 4's 10 records only choose when training stops.
+- item1 is `stage2/item1_207_fix/cv/bn_folded_seed42`. Procedure 2 is `final2/separate/cv/bn_folded_seed42`.
+- 0.25 is the highest threshold that flags 95% of V beats in procedure 2's DS1 OOF scores, rounded down (`scripts/demo_threshold.py`). It flags 10.1% of normal beats there.
+- "Demo model" in `final_mitbih.py`, `final_vitaldb.py`, `train_combined.py` and their result files means the second one.
 
-**Threshold.** The highest that flags 95% of V beats in the seed's pooled OOF INT8 scores, rounded down to 0.01.
+## Attempt 1: all of MIT-BIH, tested on INCART
 
-**Seeds.** 42 is the final model. 43 and 44 only show how much results vary, and can't replace it.
+**Design** (`scripts/final_mitbih.py`, committed in `2e68d05`, thresholds in `d97c3ec`). Procedure 2 on all 44 MIT-BIH records (`--train-set mitbih`), with 4 or 5 DS2 records added to each fold. Seed 42 was fixed as the final model. Its threshold flags 95% of V beats in the pooled OOF scores. To pass, it had to flag at least 95% of INCART's V beats and at most 10% of its normal beats.
 
-**Before the test, seed 42 must pass all three,** otherwise INCART stays unused:
-- At most 15% of normal beats flagged in the pooled OOF scores. Above that, a pass at 10% is unlikely.
-- At most 10% of the final model's unused normal beats flagged. The earlier limit of 3% was set for F1 thresholds.
-- At least 0.90 accuracy on its own training beats.
+**Result: failed.** INT8, 146,336 N, 1,957 S and 18,920 V beats:
 
-**The one test: INCART.** 71 records of the St. Petersburg database, lead II, the records kept in item 6.
-- **Pass:** at least 95% of all V beats flagged and at most 10% of all normal beats flagged, seed 42.
-- If it fails, there is no final model from this run, and the demo model stays. Nothing is retuned on INCART.
-- Reported, never decisive: S beats flagged, precision, F1, per-patient results, 95% intervals from resampling patients, seeds 43 and 44, and the demo model at 0.25.
-
-**Limits known beforehand.**
-- INCART has other equipment, automatic beat positions and other annotators, so this is a harder test than DS2.
-- INCART isn't completely unseen. Item 6 trained other models on it, and checked that item1's models separate its V from its N beats. No model or threshold in this design was chosen from that.
-- Its S beats come from 19 patients, and most of them have few. In training, record 232 has about half of all S beats.
-
-## Recall-first final model results
-
-**Outcome: the final model fails its INCART test, and the demo model stays.** Seed 42 flags 91.7% of V beats. The rule, fixed before training, needed 95%. INCART was scored once, on 2026-12-31. Nothing is retuned on it.
-
-**Before the test,** seed 42 passed its three checks: 3.3% of normal beats flagged in the pooled OOF scores (limit 15%), 1.9% of the final model's unused normal beats (limit 10%), and accuracy 0.934 on training beats (minimum 0.90). Thresholds were committed before INCART was scored (`artifacts/dechazal/final_mitbih/thresholds.json`).
-
-**The test** (INT8, 31 patients: 146,336 N, 1,957 S and 18,920 V beats). Brackets are 95% intervals from resampling patients. Files: `incart_results.json` and `incart_patients.csv` in the same folder.
-
-| | **Seed 42 (final)** | Seed 43 | Seed 44 | Demo model |
+| | **Seed 42** | Seed 43 | Seed 44 | Second demo model |
 |---|---|---|---|---|
 | Threshold | 0.35 | 0.42 | 0.33 | 0.25 |
-| V beats flagged (needs 95%) | **91.7%** [80.3, 97.9] | 95.8% | 96.3% | 95.8% [87.8, 99.6] |
-| Normal beats flagged (limit 10%) | **3.8%** [1.5, 6.8] | 5.8% | 13.6% | 12.2% [5.6, 19.9] |
-| S beats flagged | 85.2% | 88.0% | 97.1% | 97.2% |
+| V flagged, 95% patient interval | **91.7%** [80.3, 97.9] | 95.8% | 96.3% | 95.8% [87.8, 99.6] |
+| Normal flagged | 3.8% | 5.8% | 13.6% | 12.2% [5.6, 19.9] |
+| S flagged | 85.2% | 88.0% | 97.1% | 97.2% |
 | Abnormal beats missed (of 20,877) | 1,856 | 1,030 | 757 | 853 |
-| Precision / F1, abnormal | 0.776 / 0.838 | 0.702 / 0.807 | 0.503 / 0.661 | 0.529 / 0.682 |
-| **Meets both limits** | **no** | yes | no | no |
 
-- **Seed 43 meets both limits but isn't adopted.** Seed 42 was fixed beforehand. Taking the seed that passed would be a choice made on the test set.
-- **The demo model also misses the rule,** on false alarms. It was a reference and wasn't being tested for adoption. Its threshold was fixed before INCART was scored.
-- **The patient intervals are wide.** For seed 42 the V interval includes 95%, so 31 patients can't settle whether its true rate is above or below the target.
+- Seed 43 met both limits but wasn't adopted on that result, which would have been a choice on the test set.
+- One patient has 53% of seed 42's missed V beats.
+- The stricter threshold explains most of the gap to the demo model. At the demo model's false-alarm rate, seed 42 misses 1,017.
+- **INCART is used up as a test set.**
 
-**Explanations, computed after the decision (they don't change it):**
-- One patient (27) has 53% of seed 42's missed V beats: 832 of that patient's 956. Without that patient it flags 95.9%. The demo model also misses 588 of them.
-- The threshold isn't the only cause. At the highest false-alarm rate within the 10% limit, seed 42 would flag 94.3% of V beats, seeds 43 and 44 98.3% and 95.5%, and the demo model 95.1%.
-- Training on twice as many patients shows no clear benefit. V PR-AUC is 0.927 / 0.908 / 0.839 for seeds 42 / 43 / 44, against 0.946 for the demo model. S PR-AUC is 0.289 / 0.150 / 0.182, against 0.536. This compares three seeds with one model, on another database.
-- Results depend on the seed: normal beats flagged range from 3.8% to 13.6%.
+## VitalDB label check
 
-**INCART is now used up as a test set** for these models and for the demo model.
+`scripts/check_vitaldb.py` asks whether the VitalDB Arrhythmia Database (482 recordings, surgical patients in Seoul, lead II) can serve as a test. It loads no model. The limits were committed before the full run (`1cdcd35`), and all four pass:
+
+| Check | Result | Limit |
+|---|---|---|
+| Label files that differ from PhysioNet's list | 0 | 0 |
+| Recordings dropped for alignment or missing signal | 29 of 482 | at most 48 |
+| Median QRS peak | 0.78 mV | 0.66 to 3.04 mV (DS1) |
+| Patients with 20 or more V beats; largest share of one patient | 108; 4.7% | at least 50; at most 10% |
+
+- **Read the ECG from the `.vital` files.** The web API's CSV tracks start their clock at another moment, which moves the labels by up to 1 s. With the `.vital` files, every kept recording is aligned within 6 ms.
+- **AF beats are mostly labelled S** in VitalDB and N in MIT-BIH.
+- **Beats are left out** in poor signal, and beside noise, a row without a beat label, or an interval under 0.2 s or over 3 s.
+- 166 of the 453 kept recordings have a lower QRS amplitude than any DS1 record.
+
+## Attempt 2: seed 43, tested on VitalDB
+
+**Design** (`scripts/final_vitaldb.py`, committed in `95559a3`). Attempt 1's seed 43, at the lowest threshold that flags at most 10% of normal beats in its MIT-BIH OOF scores (0.30). Both the seed and this rule were chosen after seeing INCART, so INCART isn't evidence for them. The limits stayed at 95% and 10%, outside AF.
+
+**Result: failed.** INT8, 369 patients, 405,582 N, 25,703 S and 13,063 V beats:
+
+| | Candidate, 0.30 | Second demo model, 0.25 |
+|---|---|---|
+| V flagged | **92.3%** [89.4, 94.6] | 94.2% [91.6, 96.4] |
+| Normal flagged | 0.59% | 1.39% |
+| S flagged | 48.9% | 54.0% |
+| Abnormal beats missed (of 38,766) | 14,146 | 12,578 |
+
+- The model separates V from N well (ROC-AUC 0.996). The threshold set on MIT-BIH was too strict here.
+- About half of the S beats were missed. Attempt 3 looked into why.
+
+## Attempt 3: the final model
+
+**Design** (`scripts/train_combined.py`, committed in `1ae7e6a` before training). Two independent reviewers examined the plan first. The choices they led to are marked (R).
+
+| Part | VitalDB patients | MIT-BIH | Use |
+|---|---|---|---|
+| fit | 159 | folds 0 to 2, 201 and 202 | training |
+| stop | 40 | fold 4 | choosing the epoch |
+| select | 68 | none | choice of model |
+| test | 177 | none | one test |
+
+The split is random by patient, stratified by V, S and AF beats (`combined/split.csv`). MIT-BIH fold 3 is held out and only reported.
+
+- **Training:** the same network with normalized R-R features. The loss weights are equal, where earlier runs weighted normal beats three times as much as abnormal ones. At most 600 normal beats per recording. The stopping loss counts each class of each database equally (R).
+- **AF is left out** of training, selection and the decision, except that V beats in AF are trained on (R).
+- **S beats in SND or AVB rhythm that aren't early are left out too (R).** On the patients outside the test, SND's S beats come at the normal time (median ratio 1.00, 5% early, 3% late), in regular runs at about 61 bpm. This was proposed after S results had been poor, so the rate over all S beats is always shown beside it.
+- **Threshold:** the lowest INT8 level that flags at most 10% of normal beats of the stop and select patients together. The design first used the select patients only. A rehearsal with a throwaway model showed that 68 patients are too few, so this was amended before any model finished training (`314c182`).
+- **Choice of model:** the lowest mean of the V and S miss rates on the select patients. The second demo model took part, with a threshold set by the same rule (R).
+- **Limits:** required V 90%, S 80%, N 15% (user); strict V 95%, S 85%, N 15% (R). Both reviewers advised 95% for V, because the earlier model with a new threshold would probably pass at 90%.
+
+**Selection:** missed abnormal beats were 131, **86** and 261 for seeds 42, 43 and 44, and 303 for the demo model. Seed 43 was committed (`62061ab`), then tested.
+
+**Result: passed, required and strict.** INT8, 157,035 N, 6,909 S and 5,561 V beats. Brackets are 95% intervals from resampling patients:
+
+| | **Final model, 0.117** | Second demo model, new threshold 0.043 |
+|---|---|---|
+| V flagged | **99.9%** [99.7, 100.0] | 99.6% [99.3, 99.8] |
+| S flagged | **94.9%** [90.5, 98.0] | 90.4% [84.3, 95.1] |
+| Normal flagged | **12.1%** [8.6, 16.2] | 12.6% [9.1, 16.9] |
+| Abnormal beats missed (of 12,470) | **357** | 688 |
+| Precision / accuracy | 0.388 / 88.5% | 0.373 / 87.9% |
+| PR-AUC, all abnormal | **0.916** | 0.868 |
+| PR-AUC, V / S | **0.963 / 0.773** | 0.950 / 0.676 |
+| All S beats, with the left-out ones: flagged | 75.5% | 71.2% |
+| PR-AUC, all abnormal with the left-out S beats | 0.822 | 0.781 |
+
+- **It misses fewer beats than the demo model** under the same threshold rule: 1.2 to 4.4 percentage points fewer (95% interval).
+- **Its PR-AUC gain is in S beats** (0.010 to 0.193). The V gain isn't established (-0.009 to 0.051). PR-AUC was computed after the test and played no part in the decision. Attempt 2's model has 0.867 over all abnormal beats.
+- On MIT-BIH fold 3 it flags 99.9% of V, 99.4% of S and 14.1% of normal beats.
+
+**Weaknesses.**
+- **It misses slow, regular S rhythms:** it flags 8.2% of the 1,994 left-out S beats. Counting them, it misses 2,188 of 14,464 abnormal beats.
+- **About 6 in 10 alerts are false.** The median patient has 3.5% false alarms, 35 of 141 patients have over 15%, and five patients cause 34% of them.
+- **It isn't external validation.** The test patients are from the same hospital as the VitalDB training patients, in segments that software picked as suspicious. Earlier models had been scored on them, and those pooled results influenced the design.
+- It was measured with labelled beat positions, not with the device's own beat detection.
+
+**The 177 test patients are used up as a test set.**
+
+## Parked: atrial fibrillation
+
+AF is outside the final model's scope (user, 2026-12-31). In AF the final model flags 100% of V beats and 78.4% of the other beats. With AF beats counted as normal unless they are V, its PR-AUC over all abnormal beats is 0.634, against 0.656 for the second demo model, and it flags 30.5% of normal beats. So its advantage holds only outside AF.
+
+**One idea for later:** a separate check that runs first and reports "possible AF" instead of flagging single beats. It needs its own design and new test patients.

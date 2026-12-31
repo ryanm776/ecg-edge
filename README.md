@@ -4,32 +4,33 @@ A small 2D CNN that classifies MIT-BIH [4, 5] heartbeats on an ESP32-S3. It take
 a spectrogram and five R-R timing features, and is trained with focal loss [3]. The model is quantized
 to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite Micro [2].
 
-> **Status.** The demo model is chosen and tested on the de Chazal test set [10]. It isn't on the device
-> yet. The experiment log, with every result, is [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
+> **Status.** The final model is chosen and passed its test. It is also the demo model. It isn't on the device yet.
+> The experiment log, with every result, is [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
 
-**Test results** (INT8, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
+**Test results** (INT8, one test on 177 VitalDB [12, 13] patients, expert R-peaks, N/S/V beats only):
 
-| | Demo model, threshold 0.25 | Same model, original threshold 0.70 | Previous demo model |
-|---|---|---|---|
-| Ventricular (V) beats flagged abnormal, of 3,219 | 97.3% | 89.3% | 96.8% |
-| Supraventricular (S) beats flagged abnormal, of 1,836 | 65.0% | 25.3% | 72.7% |
-| Normal beats flagged (false alarms), of 44,218 | 2.9% | 0.64% | 3.9% |
-| Precision | 0.774 | 0.922 | 0.721 |
-| F1 | 0.813 | 0.770 | 0.792 |
+| | Final model | Limit set beforehand |
+|---|---|---|
+| Ventricular (V) beats flagged abnormal, of 5,561 | 99.9% | at least 90% |
+| Supraventricular (S) beats flagged abnormal, of 6,909 | 94.9% | at least 80% |
+| Normal beats flagged (false alarms), of 157,035 | 12.1% | at most 15% |
+| PR-AUC, all abnormal beats | 0.916 | none |
 
-- **The demo model and its 95% target were chosen after seeing test results,** because missing an abnormal beat
-  is worse than a false alarm here. Its scores may therefore be optimistic. The threshold value itself comes from
-  the training patients: it catches 95% of their V beats when they are held out. Only the 0.70 result was fixed
-  before the test.
-- On those held-out training patients, the demo threshold flags 10% of normal beats, mostly from two patients.
-- The demo model misses 728 of the 5,055 abnormal beats. The previous one misses 606, with more false alarms.
-- Results vary between training seeds. Over five seeds at their original thresholds, this procedure's models flag
-  17% to 72% of S beats.
-- One patient (record 232) has 75% of the test set's S beats.
-- **On a second database (INCART, 31 patients),** with its threshold fixed beforehand, the demo model flags 95.8% of
-  V beats, 97.2% of S beats and 12.2% of normal beats. False alarms vary widely between patients.
-- A model trained on all of MIT-BIH was meant to replace it, but failed its INCART test: it flags 91.7% of V beats,
-  and the rule set beforehand needed 95%.
+The model trains on MIT-BIH and on other VitalDB patients. It flags most beats that need a look, at the cost of false
+alarms, because missing an abnormal beat is worse here.
+
+- **It isn't meant for atrial fibrillation (AF).** AF is left out of these numbers. There it flags 78% of the beats
+  that aren't V. Handling AF is future work.
+- **1,994 S beats of slow, regular rhythms are also left out,** and the model mostly misses them. With them it flags
+  75.5% of S beats, and PR-AUC is 0.822.
+- **About 6 in 10 alerts are false.** The median patient has 3.5% false alarms, and a quarter have over 15%.
+- **This isn't external validation.** The test patients played no part in training or tuning, but they come from the
+  same hospital as the VitalDB training patients. Earlier models had been scored on them, and those overall results
+  influenced the design.
+- **This is the third attempt.** Two earlier models each failed one test: 91.7% of V beats on INCART [11] and 92.3% on
+  VitalDB, where 95% was needed. The limits for the third were set after those failures.
+- The model, its input statistics and its threshold are in `artifacts/dechazal/combined/final_model/`. Use all three
+  together.
 - This is not a medical device.
 
 What works today:
@@ -51,9 +52,24 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+## Reproduce the final model
+
+```bash
+python scripts/check_vitaldb.py
+python scripts/train_combined.py --stage split
+python scripts/train_combined.py --stage build
+python scripts/train_combined.py --stage train --seed 42
+python scripts/train_combined.py --stage train --seed 43
+python scripts/train_combined.py --stage train --seed 44
+python scripts/train_combined.py --stage select
+```
+
+`check_vitaldb.py` downloads about 10 GB the first time and keeps about 0.8 GB. `--stage test` scored the test patients
+once, and now refuses to run.
+
 ## Run a grouped cross-validation
 
-This is how the model is developed now.
+The earlier models and every architecture choice come from this procedure on MIT-BIH alone.
 
 ```bash
 python scripts/train_cv.py --seeds 42 43 44 --artifacts-dir artifacts/dechazal/stage2/<step>
@@ -322,3 +338,5 @@ beat-wise splits. This project uses patient-independent splits.
 9. M. Zhu and S. Gupta, "To prune, or not to prune: exploring the efficacy of pruning for model compression," arXiv:1710.01878, 2017.
 10. P. de Chazal, M. O'Dwyer, and R. B. Reilly, "Automatic classification of heartbeats using ECG morphology and heartbeat interval features," IEEE Transactions on Biomedical Engineering, vol. 51, no. 7, pp. 1196–1206, 2004.
 11. V. Tihonenko, A. Khaustov, S. Ivanov, A. Rivin, and E. Yakushenko, "St Petersburg INCART 12-lead Arrhythmia Database," PhysioNet, 2008. doi:10.13026/C2V88N
+12. D.-I. Eun, K. Shim, H. Lee, et al., "VitalDB Arrhythmia Database," version 1.0.0, PhysioNet, 2026. doi:10.13026/axd6-wm13
+13. H.-C. Lee, Y. Park, S. B. Yoon, S. M. Yang, D. Park, and C.-W. Jung, "VitalDB, a high-fidelity multi-parameter vital signs database in surgical patients," Scientific Data, vol. 9, no. 1, p. 279, 2022.

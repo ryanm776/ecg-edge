@@ -1,0 +1,5 @@
+{
+  "seed": 43,
+  "best_epoch": 15,
+  "max_epochs": 100
+}
