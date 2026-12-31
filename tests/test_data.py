@@ -84,3 +84,53 @@ def test_build_dataset_passes_rr_lookback_to_extraction(monkeypatch, kwargs, exp
     _build(monkeypatch, ["MLII", "V5"], **kwargs)
 
     assert seen == [expected] and features.RR_LOOKBACK == 10
+
+
+def _incart(monkeypatch, lead_names, comments=("<age>: 65", "patient 7")):
+    fs, seconds = 257, 40
+    samples = np.arange(2, 38) * fs
+    t = np.arange(fs * seconds)
+    qrs = np.exp(-0.5 * ((t[:, None] - samples) / 3.0) ** 2).sum(axis=1)
+    signals = np.column_stack([qrs if name == "II" else np.zeros(len(t)) for name in lead_names])
+    symbols = ["N"] * 10 + ["A", "V", "F"] + ["N"] * 23
+    monkeypatch.setattr(data, "_ensure_cached", lambda *a: None)
+    monkeypatch.setattr(data.wfdb, "rdrecord", lambda path: SimpleNamespace(
+        fs=fs, sig_name=lead_names, p_signal=signals, comments=list(comments)))
+    monkeypatch.setattr(data.wfdb, "rdann", lambda path, extension: SimpleNamespace(sample=samples, symbol=symbols))
+
+
+def test_incart_beats_keep_their_position_and_rr_after_resampling(monkeypatch):
+    _incart(monkeypatch, ["I", "II", "V1"])
+
+    raw, samples, _, patient = data.load_incart_record("I13", "unused")
+
+    assert len(raw) == 40 * 360 and patient == "incartdb/patient7"
+    np.testing.assert_array_equal(samples, np.arange(2, 38) * 360)
+    for s in samples:
+        assert np.argmax(raw[s - 100:s + 100]) == 100
+    X_spec, X_rr, symbols, record_ids, patients = data.build_incart_dataset("unused", record_list=["I13"])
+    assert X_spec.shape == (33, 33, 12, 1)  # 36 beats without the first, the last and the F beat
+    np.testing.assert_allclose(X_rr[:, :3], 1.0)
+    assert symbols.tolist().count("A") == symbols.tolist().count("V") == 1 and "F" not in symbols
+    assert set(record_ids) == {"incartdb/I13"} and set(patients) == {"incartdb/patient7"}
+
+
+def test_incart_augmentation_puts_each_jittered_copy_after_its_beat(monkeypatch):
+    _incart(monkeypatch, ["II"])
+
+    plain = data.build_incart_dataset("unused", record_list=["I13"])
+    paired = data.build_incart_dataset("unused", augment=True, seed=[42, 1], record_list=["I13"])
+
+    np.testing.assert_array_equal(paired[0][::2], plain[0])
+    for column in (1, 2, 3, 4):
+        np.testing.assert_array_equal(paired[column][::2], plain[column])
+        np.testing.assert_array_equal(paired[column][1::2], plain[column])
+
+
+def test_incart_needs_lead_ii_and_a_patient_number(monkeypatch):
+    _incart(monkeypatch, ["I", "V1"])
+    with pytest.raises(ValueError, match="'II'"):
+        data.load_incart_record("I13", "unused")
+    _incart(monkeypatch, ["II"], comments=())
+    with pytest.raises(ValueError, match="patient"):
+        data.load_incart_record("I13", "unused")

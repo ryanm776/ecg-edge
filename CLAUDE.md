@@ -22,8 +22,9 @@ python scripts/analyze_splits.py --counts-only  # beat composition per split onl
 python scripts/compare_oof.py --runs <ref>=<ref-cv-dir> <new>=<new-cv-dir> --out-dir artifacts/dechazal/stage2/<step>  # Stage 2 decision table: pooled OOF per-class AUC + gain vs. seed spread
 python scripts/diagnose_s_beats.py  # read-only Stage 1 diagnosis on the CV runs, steps 0 1 2 4 (--steps 3 = slow shuffle test) -> artifacts/dechazal/stage1/
 python scripts/rhythm_fp.py       # read-only: normal-beat false positives by annotated rhythm (AF, flutter, sinus), with a regular-timing test, ~2 min -> artifacts/dechazal/stage2/item5/
+python scripts/check_incart.py    # read-only: the five INCART checks that must pass before training on it, ~1.5 min -> artifacts/dechazal/stage2/item6/
 pytest                            # fast tests, ~30 s, no network/data needed (pytest.ini deselects the `slow` marker)
-pytest -m slow                    # the 8 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
+pytest -m slow                    # the 10 tests that train real models (train_cv end to end, QAT), ~4 min; run before committing a change to ecg/ or scripts/
 pytest -m ""                      # all tests
 ```
 
@@ -42,14 +43,14 @@ These load only when files in those folders are read. Read the matching one befo
 - Don't train the baseline variant in new experiments. bn_folded is the architecture going forward; keep the baseline code working for reproducibility.
 - In the firmware, never bind input tensors by index or hardcode the alert threshold.
 
-## Stage 2 workflow (current)
+## Stage 2 workflow (finished)
 
-Stage 2 improves S-beat detection. The full plan and every result are in `artifacts/diagnosis.md` ("Stage 2 plan", "Remaining Stage 2 plan"). Read the relevant section before designing a run.
+Stage 2 worked on S-beat detection. The full plan and every result are in `artifacts/diagnosis.md` ("Stage 2 plan", "Remaining Stage 2 plan"). Read the relevant section before designing a run.
 
 - **Carried configuration:** nsv_matched (N 0.75 / S 0.25 / V 0.25) + `--normalize-rr`, R-R lookback 10, seeds 42–46. Its runs in `stage2/item1_207_fix` are the reference for later items.
 - **Done:** steps 1–3b, item 1, and item 4 (global average pooling: no gain, Flatten stays), and item 5 (AF/flutter false positives: a known limitation in some patients, mainly from R-R timing). Items 2 and 3 were dropped before any run.
-- **Next:** item 6, SVDB/INCART in training only.
-- The list is fixed: add nothing after seeing a result. After item 6 Stage 2 stops (no more tuning on DS1 OOF), then the final-model procedure, one DS2 evaluation, and firmware.
+- **Item 6 (done):** INCART patients in training only, against a repeated-DS1 control (`--extra-train incart` / `repeat`): no detectable gain, so item1 stays. SVDB was left out.
+- **Stage 2 is finished.** No more tuning on DS1 OOF. Next, in order: the final-model procedure, one DS2 evaluation, and firmware.
 - The threshold stays on `abnormal_score` (1 − P(N)). Report +P for S and V for every multiclass run.
 - Multiclass is N/S/V only (F and Q are dropped); say so in the README wherever results are compared with the literature.
 

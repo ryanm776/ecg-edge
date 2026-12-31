@@ -148,7 +148,7 @@ split. These files will be regenerated from the bn_folded model once the final-m
 
 ```bash
 pytest           # the fast tests, about 30 seconds
-pytest -m slow   # the 8 tests that train real models, about 4 minutes
+pytest -m slow   # the 10 tests that train real models, about 4 minutes
 pytest -m ""     # all 200 tests
 ```
 
@@ -269,15 +269,10 @@ precision and false-positive counts are not comparable with this pipeline's for 
 
 - **R-peak detection on the device** with Pan-Tompkins [7], in place of the ground-truth annotations.
 - **Pruning** for further model compression [9].
-- **More training data** from other PhysioNet databases [5]: the MIT-BIH Supraventricular Arrhythmia
-  Database (78 recordings, rich in S beats, 128 Hz) and St. Petersburg INCART (75 recordings from 32
-  patients, 12-lead, 257 Hz). DS1 has only 22 patients, 2 of them with LBBB, and record 209 holds about
-  41% of its S beats.
-  - The new data would go into training only. DS2 stays the untouched test set, and results stay
-    comparable with papers that use the de Chazal split [10].
-  - It needs resampling to 360 Hz, the lead closest to MLII (lead II for INCART), the annotation
-    symbols mapped to the AAMI classes, and CV folds grouped by patient, because INCART has several
-    recordings per patient.
+- **More training data.** Adding beats from 31 patients of the St. Petersburg INCART database [11] to the
+  training set gave no detectable gain in S detection (`artifacts/diagnosis.md`, "Stage 2 item 6 results").
+  It could have missed a gain below about 0.10 in S PR-AUC. DS1 has only 22 patients, 2 with LBBB, and record
+  209 holds about 41% of its S beats, so a larger database with a lead close to MLII could still help.
 - **A tiered cloud data pipeline** for streaming results (edge buffering, then Redis, PostgreSQL, and
   object storage), following [8].
 
@@ -298,3 +293,4 @@ beat-wise splits. This project uses patient-independent splits.
 8. S. Ghosh, R. Bhuvanakantham, P. Sindhujaa, P. B. Harishita, A. Mohan, B. Gulyás, D. Máthé, and P. Padmanabhan, "A Cloud-Aware Scalable Architecture for Distributed Edge-Enabled BCI Biosensor System," Biosensors, vol. 16, no. 3, p. 157, 2026. doi:10.3390/bios16030157
 9. M. Zhu and S. Gupta, "To prune, or not to prune: exploring the efficacy of pruning for model compression," arXiv:1710.01878, 2017.
 10. P. de Chazal, M. O'Dwyer, and R. B. Reilly, "Automatic classification of heartbeats using ECG morphology and heartbeat interval features," IEEE Transactions on Biomedical Engineering, vol. 51, no. 7, pp. 1196–1206, 2004.
+11. V. Tihonenko, A. Khaustov, S. Ivanov, A. Rivin, and E. Yakushenko, "St Petersburg INCART 12-lead Arrhythmia Database," PhysioNet, 2008. doi:10.13026/C2V88N

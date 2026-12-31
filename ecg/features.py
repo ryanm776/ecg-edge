@@ -5,6 +5,8 @@ so it can be unit tested with synthetic signals instead of MIT-BIH data.
 """
 from __future__ import annotations
 
+from fractions import Fraction
+
 import numpy as np
 import scipy.signal as signal
 
@@ -131,6 +133,13 @@ def bandpass_filter(raw_signal, fs, low=0.5, high=40.0):
     nyq = 0.5 * fs
     b, a = signal.butter(2, [low / nyq, high / nyq], btype="band")
     return signal.filtfilt(b, a, raw_signal)
+
+
+def resample_record(raw_signal, samples, fs, fs_out):
+    """(signal, annotation samples) of a record at `fs_out` Hz (integer rates)."""
+    ratio = Fraction(int(fs_out), int(fs))
+    resampled = signal.resample_poly(raw_signal, ratio.numerator, ratio.denominator, padtype="line")
+    return resampled, np.rint(np.asarray(samples) * fs_out / fs).astype(int)
 
 
 def compute_spectrogram(window, fs, nperseg=64, noverlap=48):

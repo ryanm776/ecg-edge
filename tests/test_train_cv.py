@@ -39,7 +39,7 @@ def test_train_cv_args(monkeypatch, tmp_path):
     # The defaults are the step 1b configuration.
     assert train_cv.run_config(args) == train_cv.DEFAULT_CONFIG == {"classes": "binary", "loss_weights": "matched",
                                                                     "rr_lookback": 10, "normalize_rr": False,
-                                                                    "pooling": "flatten"}
+                                                                    "pooling": "flatten", "extra_train": "none"}
     assert Path(args.artifacts_dir) == Path("artifacts") / "dechazal"
     for argv in (["--variant", "baseline"], ["--seeds", "42", "42"], ["--rr-lookback", "0"], ["--pooling", "max"]):
         with pytest.raises(SystemExit):
@@ -216,7 +216,7 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
     args = _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv",
                   "--loss-weights", "none")
     assert train_cv.run_config(args) == {"classes": "nsv", "loss_weights": "none", "rr_lookback": 10,
-                                         "normalize_rr": False, "pooling": "flatten"}
+                                         "normalize_rr": False, "pooling": "flatten", "extra_train": "none"}
     with pytest.raises(SystemExit):
         _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv")
     # Runs written before --rr-lookback existed read as the default lookback, 10.
@@ -227,6 +227,11 @@ def test_train_cv_refuses_to_mix_configurations_in_one_dir(monkeypatch, tmp_path
     with pytest.raises(SystemExit):
         _parse(monkeypatch, *base, "--pooling", "gap")
     assert _parse(monkeypatch, *base, "--pooling", "flatten").pooling == "flatten"
+    with pytest.raises(SystemExit):  # binary labels have no S and V counts to match
+        _parse(monkeypatch, "--artifacts-dir", str(tmp_path / "new"), "--extra-train", "incart")
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, "--artifacts-dir", str(nsv_dir), "--seeds", "43", "--classes", "nsv",
+               "--loss-weights", "none", "--extra-train", "repeat")
     assert _parse(monkeypatch, *base, "--rr-lookback", "10").rr_lookback == 10
 
 
@@ -413,3 +418,115 @@ def test_train_cv_normalize_rr_fits_each_model_on_its_own_training_view(monkeypa
     assert int8_row["model"] == "int8" and int8_row["variant"] == "bn_folded+nsv+rr_norm"
     assert np.isclose(int8_row["pr_auc"], evaluate.ranking_metrics(y_te, evaluate.abnormal_score(probs))["pr_auc"],
                       rtol=1e-12)
+
+
+def _paired_build_dataset(record_list, data_dir, augment=False, seed=None, **kwargs):
+    """_fake_build_dataset with augmented rows as (beat, jittered copy) pairs, the copies depending on the seed.
+    209 has two extra S beats, so the folds' class counts differ."""
+    X_spec, X_rr, y, record_ids, symbols = _fake_build_dataset(record_list, data_dir, return_symbols=True)
+    rows = np.sort(np.concatenate([np.arange(len(y)), np.repeat(np.flatnonzero((record_ids == "209") & (symbols == "A")), 2)]))
+    if augment:
+        rows = np.repeat(rows, 2)
+    X_spec = X_spec[rows]
+    if augment:
+        X_spec[1::2] += np.random.default_rng(seed).uniform(0, 0.01, size=X_spec[1::2].shape).astype(np.float32)
+    return X_spec, X_rr[rows], y[rows], record_ids[rows], symbols[rows]
+
+
+def _fake_incart(data_dir, augment=False, seed=None, rr_lookback=10):
+    rng = np.random.default_rng(seed)
+    symbols = np.repeat(np.tile(np.array(["N"] * 20 + ["V"] * 6 + ["A"] * 6, dtype=object), 8), 2)
+    patients = np.repeat(np.array([f"incartdb/patient{i}" for i in range(8)], dtype=object), 64)
+    X_spec = 2 + rng.uniform(size=(len(symbols), *SPEC_SHAPE)).astype(np.float32)  # above every DS1 value
+    X_rr = np.repeat(rng.uniform(2, 3, size=(len(symbols) // 2, 5)).astype(np.float32), 2, axis=0)
+    return X_spec, X_rr, symbols, patients, patients
+
+
+def test_extra_train_arms_add_the_same_class_counts_and_no_held_out_beats(monkeypatch, tmp_path):
+    from ecg import cv, data
+
+    monkeypatch.setattr(data, "build_dataset", _paired_build_dataset)
+    monkeypatch.setattr(data, "build_incart_dataset", _fake_incart)
+    X_spec, X_rr, _, records, symbols = _paired_build_dataset(train.DS1_RECORDS, "data", augment=True, seed=42)
+    labels = train_cv.nsv_labels(symbols)
+    views = [m for m, _ in cv.fold_masks(records, train.CV_FOLDS)] + [np.ones(len(labels), dtype=bool)]
+    sources = {}
+    for arm in ("none", "repeat", "incart"):
+        args = _parse(monkeypatch, "--artifacts-dir", str(tmp_path), "--classes", "nsv", "--extra-train", arm)
+        sources[arm] = train_cv.extra_train_source(args, 42, labels, data, cv)
+
+    for k, view in enumerate(views):
+        assert sources["none"](k, view) is None
+        want = np.bincount(labels[view]).tolist()
+        for arm in ("repeat", "incart"):
+            spec, rr, extra_labels, record = sources[arm](k, view)
+            assert np.bincount(extra_labels).tolist() == want == [record[c]["rows"] for c in "NSV"]
+            assert len(spec) == len(rr) == len(extra_labels) == view.sum()
+            np.testing.assert_array_equal(rr[::2], rr[1::2])  # a beat and its copy stay together
+        spec, rr, _, record = sources["repeat"](k, view)
+        # The repeat holds the view's own beats, with other jitter: nothing of the held-out fold.
+        np.testing.assert_array_equal(spec[::2], X_spec[view][::2])
+        np.testing.assert_array_equal(rr, X_rr[view])
+        assert not np.array_equal(spec[1::2], X_spec[view][1::2])
+        spec, _, _, record = sources["incart"](k, view)
+        assert spec.min() >= 2 and record["S"]["patients"] == 8
+
+
+def test_add_extra_without_extra_rows_leaves_the_training_view_alone():
+    spec, rr, labels = np.ones((2, 1)), np.ones((2, 5)), np.array([0, 1])
+
+    (x_spec, x_rr), y, record = train_cv.add_extra(None, spec, rr, labels, None)
+
+    assert x_spec is spec and x_rr is rr and y is labels and record is None
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("arm", ["repeat", "incart"])
+def test_train_cv_extra_train_changes_only_the_rows_the_models_fit(monkeypatch, tmp_path, arm):
+    from ecg import cv, data, export
+    from ecg.features import apply_rr_normalizer, fit_rr_normalizer
+
+    fits, calibrations = [], []
+    fit_model, convert = train.fit_model, export.convert_to_int8_tflite
+
+    def spy_fit(m, tf, ecg_model, x_train, y_train, *args, **kwargs):
+        fits.append((x_train, y_train))
+        return fit_model(m, tf, ecg_model, x_train, y_train, *args, **kwargs)
+
+    def spy_convert(model, X_spec, X_rr, **kwargs):
+        calibrations.append((X_spec, X_rr))
+        return convert(model, X_spec, X_rr, **kwargs)
+
+    monkeypatch.setattr(data, "build_dataset", _paired_build_dataset)
+    monkeypatch.setattr(data, "build_incart_dataset", _fake_incart)
+    monkeypatch.setattr(train, "fit_model", spy_fit)
+    monkeypatch.setattr(export, "convert_to_int8_tflite", spy_convert)
+    monkeypatch.setattr(sys, "argv", ["train_cv", "--epochs", "1", "--seeds", "42", "--calib-samples", "10",
+                                      "--artifacts-dir", str(tmp_path), "--classes", "nsv", "--normalize-rr",
+                                      "--extra-train", arm])
+
+    train_cv.main()
+
+    X_spec, X_rr, _, records, symbols = _paired_build_dataset(train.DS1_RECORDS, "data", augment=True, seed=42)
+    labels = train_cv.nsv_labels(symbols)
+    views = [m for m, _ in cv.fold_masks(records, train.CV_FOLDS)] + [np.ones(len(labels), dtype=bool)]
+    run = tmp_path / "cv" / "bn_folded_seed42"
+    folds, metrics = (json.loads((run / f"{name}.json").read_text()) for name in ("folds", "metrics"))
+    stats = [f["rr_norm"] for f in folds["folds"]] + [metrics["rr_norm"]]
+    extras = [f["extra_train"] for f in folds["folds"]] + [metrics["extra_train_rows"]]
+    assert len(fits) == len(calibrations) == len(views)
+    for view, (x, y), (calib_spec, calib_rr), stat, extra in zip(views, fits, calibrations, stats, extras):
+        n = int(view.sum())
+        mean, std = fit_rr_normalizer(X_rr[view])
+        np.testing.assert_allclose(stat["mean"], mean)
+        ds1_rr = apply_rr_normalizer(X_rr[view], mean, std)
+        np.testing.assert_array_equal(calib_spec, X_spec[view])
+        np.testing.assert_array_equal(calib_rr, ds1_rr)
+        np.testing.assert_array_equal(x[0][:n], X_spec[view])
+        np.testing.assert_array_equal(x[1][:n], ds1_rr)
+        assert len(y) == 2 * n and np.bincount(y).tolist() == (2 * np.bincount(labels[view])).tolist()
+        assert extra["source"] == arm
+    oof = np.load(run / "oof_predictions.npz")
+    assert set(oof["record_ids"]) == set(train.DS1_RECORDS) - {"201"}
+    assert metrics["extra_train"] == arm
+    assert set(pd.read_csv(tmp_path / "cv_comparison_seeds.csv")["variant"]) == {f"bn_folded+nsv+rr_norm+{arm}"}
