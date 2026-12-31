@@ -4,9 +4,21 @@ A small 2D CNN that classifies MIT-BIH [4, 5] heartbeats on an ESP32-S3. It take
 a spectrogram and five R-R timing features, and is trained with focal loss [3]. The model is quantized
 to INT8 with the integer-arithmetic scheme of [1] and runs under TensorFlow Lite Micro [2].
 
-> **Work in progress.** The model is still being developed under patient-grouped cross-validation on
-> the de Chazal split [10], and no result here is final. The experiment log, with every result so far,
-> is [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
+> **Status.** The model is trained and has had its one evaluation on the de Chazal test set [10]. It
+> isn't on the device yet. The experiment log, with every result, is
+> [`artifacts/diagnosis.md`](artifacts/diagnosis.md).
+
+**Final test result** (INT8 model, seed 42, 22 test records, N/S/V beats only, expert R-peaks):
+
+| | Flagged as abnormal |
+|---|---|
+| Ventricular (V) beats | 89.3% of 3,219 |
+| Supraventricular (S) beats | 25.3% of 1,836 |
+| Normal beats (false alarms) | 0.64% of 44,218 |
+
+Precision is 0.922, recall 0.661 and F1 0.770. Over five seeds, F1 is 0.781 ± 0.048. The model detects V
+beats well and misses about three of four S beats. One patient (record 232) has 75% of the test set's S
+beats. This is not a medical device.
 
 What works today:
 

@@ -54,7 +54,7 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 - **Carried configuration:** nsv_matched (N 0.75 / S 0.25 / V 0.25) + `--normalize-rr`, R-R lookback 10, seeds 42–46. Its runs in `stage2/item1_207_fix` are the reference for later items.
 - **Done:** steps 1–3b, item 1, and item 4 (global average pooling: no gain, Flatten stays), and item 5 (AF/flutter false positives: a known limitation in some patients, mainly from R-R timing). Items 2 and 3 were dropped before any run.
 - **Item 6 (done):** INCART patients in training only, against a repeated-DS1 control (`--extra-train incart` / `repeat`): no detectable gain, so item1 stays. SVDB was left out.
-- **Stage 2 is finished.** No more tuning on DS1 OOF. The final-model procedure is chosen (see below). Next, in order: one DS2 evaluation, after the user's go-ahead, and firmware.
+- **Stage 2 is finished.** No more tuning on DS1 OOF. The final-model procedure is chosen (see below). The one DS2 evaluation is done. Next is firmware, a separate decision by the user.
 - The threshold stays on `abnormal_score` (1 − P(N)). Report +P for S and V for every multiclass run.
 - Multiclass is N/S/V only (F and Q are dropped); say so in the README wherever results are compared with the literature.
 
@@ -73,9 +73,9 @@ Stage 2 worked on S-beat detection. The full plan and every result are in `artif
 **Final-model procedure 2: chosen.** `--stop-on separate` (`artifacts/dechazal/final2/separate`): each fold model stops on the next fold, and the final model stops on fold 4. It beats the constant arm narrowly (INT8 OOF S PR-AUC 0.205 vs. 0.145, spread 0.055), and all final models pass. Quote these OOF numbers, not item1's, as the DS1 estimate for new patients.
 - The device model is seed 42, fixed before any run, although it is the weakest seed on OOF F1. Don't switch seeds.
 - No more training procedures are tested on DS1.
-- `scripts/final_ds2.py --final-dir artifacts/dechazal/final2` is unlocked, but don't run it before the user gives a go-ahead. DS2 is used once.
+- DS2 was evaluated once, on 2026-12-31 (diagnosis.md, "Final DS2 evaluation"). Seed 42: F1 0.770, V beats flagged 89.3%, S 25.3%, normal 0.64%. Don't score DS2 again, delete `ds2_seeds.csv` (the lock), or tune anything on this result. Descriptive questions can use each run's `ds2_predictions.npz`.
 
-**The problem these procedures address:** the old epoch count (median of the folds' best epochs) and the transfer of the pooled-OOF threshold to the final model. In step 1, seed 44's final model gave 12,917 DS2 FPs at its OOF threshold; seeds 42 and 43 gave 96 and 300. OOF decisions are unaffected. Don't export a model to firmware before the DS2 evaluation and the user's approval.
+**The problem these procedures address:** the old epoch count (median of the folds' best epochs) and the transfer of the pooled-OOF threshold to the final model. In step 1, seed 44's final model gave 12,917 DS2 FPs at its OOF threshold; seeds 42 and 43 gave 96 and 300. OOF decisions are unaffected. Don't export a model to firmware before the user's approval.
 
 ## Deployment constraints
 
