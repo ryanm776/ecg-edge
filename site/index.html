@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A small brain that reads heartbeats | Ryan Meenan</title>
+<meta name="description" content="Scroll to follow one heartbeat from a beating heart, through signal processing, into a real neural network drawn inside a human brain.">
+<meta property="og:title" content="A small brain that reads heartbeats"><meta property="og:type" content="website"><meta property="og:description" content="Scroll to follow one heartbeat from a beating heart, through signal processing, into a real neural network drawn inside a human brain.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306080e'/%3E%3Cpath d='M3 18h7l3-4 4 11 4-19 3 12h5' fill='none' stroke='%23ff4d6d' stroke-width='2.6' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Geist;src:url(geist-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{--ink:#f1f4f8;--body:#d3dae4;--soft:#c3ccd8;--line:#ffffff24;--shape:#45b8ff;--rhythm:#ff5078;--both:#a98bff;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{background:#030306}body{margin:0;color:var(--ink);font:400 17px/1.6 Geist,system-ui,sans-serif;overflow-x:clip}
+#scene{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100lvh;display:block;touch-action:pan-y pinch-zoom;cursor:grab}
+#scene:active{cursor:grabbing}#scene.hit{cursor:pointer}
+#dim{position:fixed;inset:0;height:100lvh;background:#030306;opacity:0;pointer-events:none}
+#scrim{position:fixed;inset:0;height:100lvh;opacity:0;pointer-events:none;background:linear-gradient(90deg,#03030600 45%,#030306b8 66%,#030306d9)}@media(max-width:820px){#scrim{background:linear-gradient(#03030600 34%,#030306b8 48%,#030306cc)}}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(42px,6vw,96px);line-height:.96;font-weight:500;letter-spacing:-.055em;text-wrap:balance}
+h2{font-size:clamp(34px,3.4vw,50px);line-height:1.03;font-weight:500;letter-spacing:-.04em;text-wrap:balance}
+h3{font-size:17px;font-weight:600;line-height:1.35}
+a{color:var(--shape);text-underline-offset:3px}
+button{touch-action:manipulation;font:500 16px/1 Geist,system-ui,sans-serif;color:var(--ink);min-height:46px;border:0;background:#ffffff1f;padding:0 19px;border-radius:23px;cursor:pointer;white-space:nowrap;transition:background .15s,transform .15s}
+button:hover{background:#ffffff38}button:active{transform:scale(.96)}
+button[aria-pressed=true],.go{background:var(--ink);color:#000}button[aria-pressed=true]:hover,.go:hover{background:#cdd6e2}
+:focus-visible{outline:2px solid var(--shape);outline-offset:3px;border-radius:4px}button:focus-visible{border-radius:23px}
+[hidden]{display:none!important}
+.row{display:flex;flex-wrap:wrap;gap:8px}.note{font-size:15px;line-height:1.5;color:var(--soft)}
+
+main{position:relative;z-index:1;pointer-events:none}
+.ch{position:relative;display:grid;justify-items:end;padding:82vh max(5vw,76px) 0}
+.txt{pointer-events:auto;width:min(430px,38vw);display:grid;gap:20px;color:var(--body);text-shadow:0 0 14px #030306,0 0 3px #030306}
+.txt h2,.txt h3,.txt b{color:var(--ink)}
+.txt+.txt{margin-top:58vh}.txt+.more{margin-top:22px}
+.ch.wide{justify-items:center;padding-top:70vh}.wide .txt{width:min(1000px,100%);gap:28px}.wide p{max-width:68ch}
+#test .txt{width:min(600px,44vw);gap:28px}#test h2{font-size:clamp(42px,4.7vw,70px);line-height:1}#test .big b{font-size:clamp(56px,5.4vw,80px)}
+.hero{min-height:215vh;padding:0;display:block;justify-items:normal}#end .note{font-size:15px;max-width:74ch}#end .title{gap:14px;padding-bottom:4vh}
+.hero .title{height:100vh;height:100svh;display:grid;place-content:end center;justify-items:center;text-align:center;gap:20px;padding:0 24px 7vh}
+.hero p{font-size:20px;max-width:42ch;color:var(--body);text-shadow:0 0 14px #000}
+.hero .row{pointer-events:auto;justify-content:center}
+.hero .by{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:center;gap:0 22px;margin-top:10px;max-width:none;pointer-events:auto}.by b{color:var(--ink);font-weight:600}.by a{padding:0 2px}
+.caption{align-self:start;font-size:clamp(24px,2.5vw,36px);line-height:1.2;letter-spacing:-.03em;font-weight:500;color:var(--ink)}
+
+details{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;gap:14px;padding:13px 0;font-weight:600;color:var(--ink);display:flex;justify-content:space-between}
+summary::-webkit-details-marker{display:none}summary::after{content:"+";font-weight:400;font-size:24px;line-height:1.1}details[open] summary::after{content:"−"}
+details>div{display:grid;gap:14px;padding:2px 0 20px;font-size:16px}
+.eq{font-size:18px;color:var(--ink);font-weight:500;line-height:1.45}
+#log details{border:0}#log summary{display:block;position:relative;height:62px;padding:0;scroll-margin:12vh 0;outline-offset:-2px}#log summary canvas{position:absolute;inset:0;width:100%;height:100%}#log summary span{position:relative;font-weight:500;line-height:36px}#log summary::after{position:absolute;right:0;top:5px;text-shadow:0 0 6px #030306,0 0 6px #030306}#log .win summary span{font-weight:700;color:var(--rhythm)}#log details>div{padding:10px 0 26px}#log .big b{font-size:34px}#axis{display:block;width:100%;height:34px}
+canvas.plot{display:block;width:100%;height:170px}canvas.map{display:block;width:100%;image-rendering:pixelated;border-radius:4px}
+.maps{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+figure{display:grid;gap:8px}figcaption{font-size:15px;line-height:1.45;color:var(--soft)}
+.bars{display:grid;gap:10px}.bar{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;align-items:center;font-size:15px}
+.bar span{background:#ffffff24;border-radius:3px}.bar i{display:block;height:6px;border-radius:3px;background:var(--c);width:0;transition:width .25s}.bar b{text-align:right;font-weight:500;font-variant-numeric:tabular-nums}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:16px}.big b{display:block;font-size:42px;line-height:1.05;font-weight:500;letter-spacing:-.045em;font-variant-numeric:tabular-nums}.big span{display:block;font-size:15px;line-height:1.4;color:var(--soft);margin-top:4px}
+label{display:block;color:var(--ink);font-weight:600}
+input[type=range]{appearance:none;width:100%;height:44px;margin:0;background:none;cursor:pointer;touch-action:pan-y}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#ffffff42}input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#ffffff42}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:26px;height:26px;margin-top:-11px;border-radius:50%;background:var(--ink)}input[type=range]::-moz-range-thumb{width:26px;height:26px;border:0;border-radius:50%;background:var(--ink)}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,2.2fr));gap:6px 36px;padding:20px 0;border-top:1px solid var(--line)}.pair p:last-child{color:var(--soft)}
+
+.hud{transition:opacity .5s}body.riding main,body.riding .hud:not(#skip,#sound){opacity:0;pointer-events:none!important;visibility:hidden}body.riding{overflow:hidden}
+main{transition:opacity .5s}
+#line{position:fixed;z-index:6;right:0;top:50%;transform:translateY(-50%);display:grid;justify-items:end}
+#line a{position:relative;display:flex;align-items:center;justify-content:flex-end;width:32px;padding-right:12px;height:26px;text-decoration:none;color:var(--ink);font-size:14px;font-weight:500}
+body.held main{pointer-events:auto}#line span{position:absolute;right:32px;padding-right:16px;line-height:26px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s;text-shadow:0 0 8px #000,0 0 4px #000}#line:hover span,#line a:focus-visible span{opacity:1}#line:hover span{pointer-events:auto}body.held #line,body.held #line span{pointer-events:none}
+#line a::after{content:"";width:12px;height:2px;border-radius:1px;background:#ffffff59;transition:width .3s,background .3s}#line a[aria-current=true]::after{width:26px;background:var(--ink)}
+#sound{position:fixed;z-index:6;left:20px;top:calc(18px + env(safe-area-inset-top))}
+.pin{position:fixed;left:0;top:0;z-index:3;background:none;min-height:0;padding:6px 8px;text-align:left;font-weight:600;font-size:16px;line-height:1.25;border-radius:10px;text-shadow:0 0 8px #000,0 0 14px #000;transition:opacity .4s,background .15s}
+.pin small{display:block;font-size:14px;font-weight:400;color:#c3ccd8}
+.pin::before{content:"";position:absolute;left:-15px;top:13px;width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 5px #ffffff22}
+.pin.off{opacity:0;pointer-events:none;visibility:hidden}
+.tag{position:fixed;left:0;top:0;z-index:0;font-size:15px;color:#c3ccd8;pointer-events:none;opacity:0;white-space:nowrap;text-shadow:0 0 8px #000}
+.ans.top::after{content:attr(data-why);position:absolute;left:0;top:100%;white-space:pre;font-size:13px;color:var(--soft)}.net{text-align:center;line-height:1.25;font-size:14px}.net b{display:block;font-weight:500}.net small{display:block;font-size:13px}.ans{text-align:left;font-size:16px;opacity:0}.ans b{opacity:.8}.ans small{font-size:15px;font-variant-numeric:tabular-nums;color:var(--soft)}.ans.top b{opacity:1;font-weight:650}.ans.top small{font-size:26px;line-height:1.05;font-weight:650;letter-spacing:-.03em;color:inherit}
+body.meeting main{opacity:0;visibility:hidden}
+#who{position:fixed;z-index:8;right:max(5vw,76px);top:50%;transform:translateY(-50%);width:min(400px,38vw);background:#0c1017f2;border-radius:22px;padding:22px;display:grid;gap:14px;color:var(--body);font-size:16px}
+#who h2{font-size:26px}
+#skip{position:fixed;z-index:8;right:22px;bottom:calc(22px + env(safe-area-inset-bottom))}
+#says{position:fixed;z-index:8;left:50%;bottom:11vh;transform:translateX(-50%);width:min(640px,88vw);text-align:center;font-size:clamp(21px,2.4vw,30px);line-height:1.25;letter-spacing:-.02em;font-weight:500;text-shadow:0 0 18px #000,0 0 8px #000;pointer-events:none}
+@media(min-width:821px) and (max-width:1240px){.ch.wide{padding-left:126px}}
+@media(min-width:821px) and (max-width:1000px){#pruned b,#bitsOut b{font-size:34px;white-space:nowrap}#scrim{background:linear-gradient(90deg,#03030600 32%,#030306c8 56%,#030306d9)}}
+@media(max-height:500px){#end .title{background:linear-gradient(#03030600,#030306d9 30%)}}
+#flat{display:none}.flat #flat{display:block;position:fixed;z-index:9;left:16px;bottom:16px;max-width:36ch;padding:14px 18px;border-radius:16px;background:#141922;color:var(--ink);font-size:15px;line-height:1.45}.flat main button,.flat #sound{display:none}
+@media(min-width:821px){#next{padding-bottom:45vh}#test:has(>.txt>details[open]){padding-bottom:22vh}}
+@media(max-width:820px){
+ body{font-size:17px}
+ .ch{padding:74vh max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));justify-items:stretch}.txt,.wide .txt{width:auto;background:#06080eeb;border-radius:24px;padding:26px 20px 28px;text-shadow:none} #test .txt{width:auto;background:none;padding:0 6px 40px;text-shadow:0 0 12px #030306}
+ .txt.caption{background:none;padding:0 8px;text-shadow:0 0 14px #000,0 0 4px #000}
+ .ch.wide{padding-top:62vh}.hero{padding:0}.hero .title{gap:16px;padding-bottom:6vh}.hero p{font-size:18px}
+ #line{right:0;left:0;top:0;transform:none;display:block;height:3px;background:none}#line a{display:none}#line::after{content:"";display:block;height:3px;background:var(--ink);transform-origin:0 0;transform:scaleX(var(--p,0))}
+ #sound{left:auto;right:12px;top:calc(14px + env(safe-area-inset-top))}#sound.away{opacity:0;pointer-events:none}
+ .pin{font-size:15px}.pin small{display:none}#says{bottom:15vh}
+ .txt+.more{margin-top:52vh}.txt+.more+.more{margin-top:14px}.big b{font-size:30px}#end .title{height:auto;gap:12px;padding-top:14vh;padding-bottom:2vh;background:linear-gradient(#03030600,#030306d9 30%)}#end .note{font-size:14px;line-height:1.42}#end .note:last-child{font-size:13px;line-height:1.4}#end .by{margin-top:0}.by a{padding:8px 4px;margin:-4px 0}
+ .ans.top::after{display:none}
+ @media(orientation:landscape){.ans b,.ans small{display:inline}.ans small{margin-left:5px}.ans.top small{font-size:16px!important}}
+.net{font-size:13px}.ans{text-align:center;font-size:14px}.ans.top small{font-size:21px}
+ #who{left:10px;right:10px;width:auto;top:auto;transform:none;bottom:calc(10px + env(safe-area-inset-bottom))}
+ .pair{grid-template-columns:1fr}#log summary{scroll-margin:48vh 0 4vh}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:380px){#tagW{font-size:12px}}
+</style>
+</head>
+<body>
+<canvas id="scene" role="img" aria-label="A beating heart in space sends its ECG to a glowing brain filled with neurons. Drag sideways to look around."></canvas>
+<div id="scrim"></div><div id="dim"></div>
+<div id="pins" class="hud"></div><span class="tag hud" id="tagT">time</span><span class="tag hud" id="tagF">frequency</span><span class="tag hud" id="tagW" style="color:#ff7a98;font-weight:600"></span>
+<nav id="line" class="hud" aria-label="Chapters"></nav>
+<button id="sound" class="hud" aria-pressed="false">Sound</button>
+
+<main>
+<section class="ch hero" id="home" data-n="Start"><div class="title">
+ <h1>A small brain that reads heartbeats</h1>
+ <p>I trained 123 artificial neurons to spot abnormal heartbeats. Scroll to follow one beat from the heart into the network.</p>
+</div></section>
+
+<section class="ch" id="heart" data-n="The heart"><div class="txt">
+ <h2>A heartbeat starts with electricity</h2>
+ <p>An electrical wave called depolarization spreads through the muscle and makes it contract. The type of beat depends on where that wave starts.</p>
+ <p><b style="color:#f1f4f8">Normal.</b> In a healthy rhythm, it starts at the sinoatrial (SA) node, the heart’s natural pacemaker. That sits in the right atrium, the upper chamber at the top left of this view. The atrioventricular (AV) node passes it to the ventricles, the lower chambers, where fast His-Purkinje fibers spread it.</p>
+ <p><b style="color:#ff7a98">Early.</b> A premature supraventricular beat. It starts too soon, somewhere above the ventricles. It still travels through the fast fibers, so its shape usually looks almost normal.</p>
+ <p><b style="color:#6cc7ff">Ventricular.</b> A ventricular ectopic beat. It starts in the ventricles and spreads slowly from cell to cell. That makes its main spike, the QRS complex, wide and unusual.</p>
+ <div><p style="margin-bottom:10px"><b>Send one to the network</b></p><div class="row" id="send"><button data-c="N" style="color:#f1f4f8">Normal</button><button data-c="S" style="color:#ff7a98">Early</button><button data-c="V" style="color:#6cc7ff">Ventricular</button></div></div>
+ <p id="sent" class="note" aria-live="polite">Each button picks a real recorded beat at random. Some are hard to classify. “Normal” follows the standard research grouping, which also includes beats with a conduction block.</p>
+</div></section>
+
+<section class="ch" id="trip" data-n="The signal">
+ <div class="txt caption">Electrodes on the skin pick up about a thousandth of a volt.</div>
+ <div class="txt caption">That voltage over time is an electrocardiogram (ECG). The network gets 360 samples a second and a marker for each beat.</div>
+</section>
+
+<section class="ch" id="clean" data-n="Cleaning"><div class="txt">
+ <h2>First, clean the signal</h2>
+ <p>Breathing makes the baseline drift, and muscle activity adds noise. The electrical wiring in a building adds a steady hum, at 60 Hz in the US, that the electrodes and cables pick up. A band-pass filter keeps only frequencies from 0.5 to 40 Hz, the range that carries most of a heartbeat. The hum is above that range, so the filter weakens it.</p>
+ <figure><canvas class="plot" id="noise"></canvas><input type="range" id="wipe" min="0" max="1" step=".005" value=".5" aria-label="Slide to compare the raw and filtered signal"><figcaption>Six seconds from recording 121. Drag the slider to filter it.</figcaption></figure>
+ <details><summary>How the filter works</summary><div>
+  <p>I built a second-order Butterworth design with SciPy. The 0.5 to 40 Hz band follows Zambrano-de la Torre and colleagues.</p>
+  <p>A filter normally delays some frequencies more than others, which would distort the shape. To avoid that, I run it forward and then backward. The two delays cancel, and every peak stays in place.</p>
+  <p>This needs the whole recording. A chip reading a live signal will need a causal version, which uses only past samples.</p>
+ </div></details>
+</div></section>
+
+<section class="ch" id="wave" data-n="Fourier"><div class="txt">
+ <h2>Then turn it into a landscape</h2>
+ <p>The columns show the last beat as a spectrogram. One edge is time, and the other is frequency. Height shows the strength of each frequency. The ECG changes only over time, so it has one dimension. The spectrogram has two, and height is the value at each point.</p>
+ <p>To make it, I use a short-time Fourier transform. It cuts the beat into short, overlapping slices and works out which pure waves add up to each one.</p>
+ <figure><canvas class="plot" id="slice"></canvas><input type="range" id="hop" min="0" max="11" step="1" value="5" aria-label="Choose a slice of the beat"><figcaption id="hopText"></figcaption></figure>
+ <details><summary>How the Fourier transform works</summary><div>
+  <p>Each slice goes through a Fourier transform:</p><p class="eq">X(f) = Σ x(n) · w(n) · e<sup>−2πi f n / 64</sup></p>
+  <p>x is the slice, with its average subtracted. w is a Tukey window, which fades the slice’s edges. The columns show the logarithm of the power, scaled from 0 to 1 for each beat.</p>
+  <p>A beat is 250 samples, or 0.69 seconds, the length Zambrano-de la Torre and colleagues used. Slices are 64 samples long and start every 16. That gives 12 slices by 33 frequencies, which are the 396 columns in the scene.</p>
+  <p>Longer slices separate frequencies better, but show less precisely when each one happened. Mine are 0.18 seconds long, so neighboring frequencies are 5.6 Hz apart.</p>
+ </div></details>
+</div></section>
+
+<section class="ch" id="see" data-n="Seeing shape"><div class="txt">
+ <h2>Sixteen neurons look at the shape</h2>
+ <p>These neurons look for patterns in the spectrogram, which holds the beat’s shape. Each one checks five neighboring points at a time. Eight look along time and catch sudden changes. Eight look along frequency and catch which frequencies occur together.</p>
+ <p>Each neuron slides its small pattern across the whole spectrogram, which is called convolution. It slides along both time and frequency, so this is a two-dimensional convolutional neural network, or 2D CNN.</p>
+ <p>Vision starts in a similar way. In your visual cortex, many neurons each respond to one simple pattern, such as an edge at a certain angle, in one small part of what you see. That’s why I drew these neurons there. The exact positions are only an illustration.</p>
+ <figure><canvas class="map" id="spec" style="height:96px"></canvas><figcaption>The spectrogram, showing the lowest 12 of 33 frequencies</figcaption></figure>
+ <figure><div class="maps" id="maps"></div><figcaption>Their sixteen feature maps, live. Each shows where one neuron responds.</figcaption></figure>
+ <details><summary>What one of these neurons computes</summary><div>
+  <p>It is a filter. It multiplies five neighboring values by its five weights, adds them up, and passes the result through a ReLU6 activation:</p><p class="eq">out = clip( Σ wᵢ xᵢ + b , 0 , 6 )</p>
+  <p>The same five weights are reused at every position, so a pattern is recognized wherever it appears. The outputs from every position form a feature map.</p>
+  <p>Then 32 pattern neurons combine all sixteen maps in 3 by 3 patches. The ceiling of 6 keeps numbers in a known range, which helps when the network is quantized to fit on a chip.</p>
+ </div></details>
+ <div class="row"><button id="cutShape"></button></div><div class="big" id="lostShape"></div><p class="note">Beats found across the four recordings on this page. Cutting a sense replaces its input with an average signal.</p>
+</div></section>
+
+<section class="ch" id="hear" data-n="Hearing rhythm"><div class="txt">
+ <h2>Eight neurons follow the rhythm</h2>
+ <p>An early beat can have a normal shape, so the network also needs its timing. These neurons never see the spectrogram. They get five numbers based on R-R intervals. The R wave is the tall spike in a heartbeat, and an R-R interval is the time from one R wave to the next. An early beat has a shorter interval than usual before it.</p>
+ <div><label for="shift">Slide a normal beat earlier</label><input type="range" id="shift" min="-0.35" max="0.35" step="0.01" value="0"><p id="shiftText" aria-live="polite" class="note"></p></div><div class="bars" id="moved"></div>
+ <details><summary>The five numbers and how I scaled them</summary><div>
+  <p>They are the R-R interval before the beat, the one after it, the average of the last ten, and two ratios. One compares before with average, and the other compares before with after.</p>
+  <p>De Chazal and colleagues combined intervals like these with beat shape in 2004.</p>
+  <p>My network has used these five numbers from the start. I fixed errors in how they were measured, but what helped most was changing their scale. At first the network got them raw, as a mix of seconds and ratios, and made poor use of them. I knew the information was there, because a much simpler model, trained only to tell early beats from normal ones, did better with the same five numbers. So I standardized each number with a z-score, which puts them all on a common scale. It is the only change so far whose gain in the early-beat score was clearly larger than the variation between runs.</p><p class="eq">z = (x − mean) / standard deviation</p>
+ </div></details>
+ <div class="row"><button id="cutRhythm"></button></div><div class="big" id="lostRhythm"></div><p class="note">I drew these neurons in the auditory cortex, the part of the brain that processes sound. The position is only an illustration.</p>
+</div></section>
+
+<section class="ch" id="decide" data-n="Deciding"><div class="txt">
+ <h2>Three neurons make the decision</h2>
+ <p>Sixty-four neurons combine shape and rhythm. Three more, drawn in the prefrontal cortex, each score one beat type. The whole network has 123 neurons. Your brain has about 86 billion, and each is far more complex than one of these.</p>
+ <div class="bars" id="probs"></div>
+ <p>The bars show the network’s confidence in each type. If its confidence in normal falls below <span class="floor"></span>, it flags the beat as early or ventricular, whichever scores higher.</p>
+ <details><summary>How scores become probabilities</summary><div>
+  <p>The 64 combining neurons form a dense layer. Each of the three final neurons adds up 64 weighted inputs to get a score s. Softmax turns the scores into shares that add up to 100%:</p><p class="eq">P(k) = e<sup>s(k)</sup> / Σ e<sup>s</sup></p>
+  <p>The normal score must fall below a cutoff before a beat is flagged. Choosing that cutoff is a trade-off. A higher one flags more beats. That improves sensitivity, the share of abnormal beats found, but usually lowers precision, the share of alarms that are right.</p>
+  <p>Missing an abnormal beat is usually the more serious mistake, so I started from the false alarms I could accept. The cutoff flags as many beats as it can while flagging at most 10% of normal beats. I set it on 108 patients who weren’t used to train the weights.</p>
+ </div></details>
+ <div class="row"><button id="meet">Meet a neuron</button></div><p class="note">Or tap any neuron in the brain.</p>
+</div></section>
+
+<section class="ch" id="learn" data-n="Learning"><div class="txt">
+ <h2>How it learned</h2>
+ <p>Every connection starts out random. I trained the network in Python with TensorFlow and Keras, using gradient descent. Training shows the network 64 beats at a time and measures its mistakes with a number called the loss. The loss is small when the network is confident and right, and large when it is confident and wrong. Each step shifts the 202,355 weights slightly to lower the loss.</p>
+ <p>Brains also learn by changing how strongly neurons connect. But my network corrects every weight at once, through backpropagation, and no one has found a brain doing exactly that. It also needed about 111,000 labeled beats. A medical student needs far fewer. The replay below is a recorded training run.</p>
+ </div><div class="txt more">
+ <div><label for="epoch" id="epochText"></label><input type="range" id="epoch" min="0" max="15" step="1"></div><div class="row"><button id="replay" class="go">Replay training</button><button id="unfold" aria-pressed="false">Unfold network</button></div><p class="note"><b>Replay training</b> steps through all 15 passes. <b>Unfold network</b> lays the same neurons out in layers, so you can follow a beat from input to answer. The percentages are its confidence in each type, and the large, bold one marks its decision. If its confidence in normal is below <span class="floor" id="floor0"></span>, it flags the beat, even when normal is still the highest. That catches more abnormal beats but also flags some normal ones.</p><div class="big" id="pruned"></div>
+ </div><div class="txt more">
+ <p>Many connections fade as it learns. Human brains do something similar, called synaptic pruning. They grow far more synapses early in life than they keep, and lose the extra ones during childhood and adolescence.</p>
+ <p>My network was missing early beats. Its loss counted each one a third as much as a normal beat, a setting from the focal loss paper. To find more of them, I went against the paper and counted them at least 12 times as much as normal ones. The network flagged more early beats, but it flagged more normal ones too and was no better at telling them apart. I went back to the paper’s setting for the rest of my experiments. The final network counts every type equally.</p>
+ <details><summary>How it focuses on hard beats</summary><div>
+  <p>Most beats are normal and easy to classify. Without a correction, thousands of easy beats outweigh the few that matter. Focal loss, from Lin and colleagues, shrinks the loss of any beat the network already gets right.</p>
+  <figure><canvas class="plot" id="focal"></canvas><input type="range" id="gamma" min="0" max="5" step=".1" value="2" aria-label="Focusing strength, gamma"><figcaption id="gammaText"></figcaption></figure><p class="eq">loss = −α (1 − p)<sup>γ</sup> log p</p>
+  <p>p is the probability the network gave to the right answer, and −log p is the ordinary cross-entropy loss. Focal loss multiplies it by (1 − p)<sup>γ</sup>. With γ = 2, a beat that gets 90% for the right answer has its loss cut from 0.105 to 0.001. A confident mistake, with only 10% for the right answer, has a loss of 1.87, down from an ordinary cross-entropy loss of 2.30. That is still more than 1,700 times the loss of the confident, correct beat. So confident mistakes dominate the learning.</p>
+  <p>α is separate, a fixed weight for each type of beat. The paper found that once easy examples count for less, the rare class needs less extra weight, and used 0.25 for it. I kept its settings for my experiments, so normal beats got 0.75, and early and ventricular beats got 0.25.</p>
+  <p>I also tried equal weights. The early-beat gain was within the scatter between runs, and the ventricular score fell. I still chose them for the final network. My usual setting counted a mistake on a normal beat three times as much as one on an abnormal beat. I made them equal because missing an abnormal beat is worse than a false alarm.</p>
+  <p>The weights aren’t the only thing that sets the balance. There are also far more normal beats than abnormal ones. So in every experiment and in the final network, I train on at most 600 normal beats from each recording. Scoring doesn’t have that limit.</p>
+ </div></details>
+ <details><summary>Why the connections fade</summary><div><p>Training uses L2 regularization, a small penalty for large weights. A connection that doesn’t help enough to offset its penalty shrinks toward zero. In a brain, activity decides which synapses stay.</p></div></details>
+</div></section>
+
+<section class="ch" id="test" data-n="Experiments"><div class="txt">
+ <h2>How I tried to improve it</h2>
+ <p>The papers gave me a starting recipe. With it, the network found most ventricular beats but missed most early ones. My goal was to find more early beats without losing ventricular ones. So I fixed bugs and tested changes to that recipe, one at a time.</p>
+ <p>Each row below is one change, and each dot is the early-beat score from one full round of training, measured on patients left out of it. A gain counts only if it beats the scatter between repeat runs. Only standardizing the timing inputs clearly did. Anything smaller could be chance. In those cases I kept fixes for clear errors and otherwise stayed with the old setting, with one exception explained in its row. The average score went from 0.075 to 0.284, though both are higher than I’d expect on new patients.</p>
+ <p><b>Fixes before the experiments</b></p>
+ <details><summary>The order of two layers</summary><div>
+  <p>On my first split of patients, rounding the network to 8 bits for the chip cut its precision from 0.81 to 0.43. Batch normalization came after the activation, where it couldn’t be merged into the layer before.</p>
+  <p>I swapped the two, and rounding then cost almost nothing. The next chapter explains why.</p>
+ </div></details>
+ <details><summary>A fairer split of patients</summary><div>
+  <p>I had picked that first split by hand, and it was lopsided. About 94% of the abnormal beats used for tuning were early ones, but about 92% of those in the test were ventricular. So I was tuning for one problem and testing on another.</p>
+  <p>I switched to the published split from de Chazal’s paper, which spreads the beat types more evenly.</p>
+ </div></details>
+ <p><b>The experiments</b></p>
+ <div id="log">
+  <details><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>0.075</b><span>early-beat score</span></div><div><b>0.860</b><span>ventricular score</span></div></div>
+   <p>This is the network after the two fixes above. Its filter, beat length, patient split, and loss settings came from the papers, and it only said normal or abnormal.</p>
+   <p>A simple logistic regression, given only the five timing numbers, scored 0.166 on early beats. My network’s runs scored 0.045 to 0.101. The simple model had an easier job, because it only had to separate early beats from normal ones. Still, the information was there, and the network wasn’t using it well. Most of the changes below try to fix that.</p>
+  </div></details>
+  <details data-ref="0.075"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>+0.047</b><span>gain, 0.075 to 0.122</span></div><div><b>0.048</b><span>scatter to exceed</span></div></div>
+   <p>Early beats depend on timing, so I checked the timing numbers for errors. The recordings also contain markers that aren’t beats, such as notes on rhythm and noise. My code measured gaps to those too. In the training patients this distorted the timing of 13% of normal, 28% of early, and 32% of ventricular beats.</p>
+   <p>The early-beat gain is too close to call. Ventricular beats did improve, from 0.860 to 0.894 against a scatter of 0.016. I kept the fix because the old timing was wrong.</p>
+  </div></details>
+  <details data-ref="0.122"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>+0.038</b><span>gain, 0.122 to 0.160</span></div><div><b>0.068</b><span>scatter to exceed</span></div></div>
+   <p>A lead is one electrical view of the heart. Recording 114 stores its two leads in the opposite order, so the network saw that patient from a different angle. To give it consistent input, I now choose the lead by name.</p>
+   <p>One patient can’t move the overall score much. In that recording, the three runs gave 418, 0, and 182 false alarms before the fix and none after it, so I kept it.</p>
+  </div></details>
+  <details data-ref="0.160"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>−0.036</b><span>change, 0.160 to 0.124</span></div><div><b>0.068</b><span>scatter</span></div></div>
+   <p>To work on early beats directly, I had to separate them from ventricular ones. I split “abnormal” into the two types, as Zambrano-de la Torre and colleagues do. That let me measure and weight early beats on their own.</p>
+   <p>With my usual weights, the difference is within the scatter. With every beat weighted equally, three types did worse than two. I kept three because studies report the types separately and the next test needed them.</p>
+  </div></details>
+  <details data-ref="0.124"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>+0.010</b><span>gain, 0.124 to 0.134</span></div><div><b>0.041</b><span>scatter to exceed</span></div></div>
+   <p>With the focal loss paper’s settings, an early beat counted 0.25 and a normal one 0.75. The network was missing most early beats, so I tested whether the paper’s choice was holding it back. I weighted each type by how rare it is instead. An early beat then counted at least 12 times as much as a normal one.</p>
+   <p>The network flagged more early beats, 32% instead of 19%. False alarms on normal beats rose too, from 1.3% to 2.3%. The weights had mostly pushed scores up without ranking early beats better, and the ventricular score fell from 0.912 to 0.853. It failed the rule I set before the run, so I rejected it.</p>
+  </div></details>
+  <details data-ref="0.146"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>−0.002</b><span>change, 0.146 to 0.144</span></div><div><b>0.047</b><span>scatter to exceed</span></div></div>
+   <p>I wanted early beats to stand out more from the beats around them. They sometimes come in runs. A run can fill a ten-interval average and make its own beats look on time. Recording 209 has many of these, and a 30-interval average separated its early beats better when I tested that number alone.</p>
+   <p>It didn’t carry over to the network. Recording 209 ranked worse in four of five runs, so I went back to ten. From this row on I used five runs instead of three, which put the three-type network at 0.146.</p>
+  </div></details>
+  <details data-ref="0.146"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>+0.084</b><span>gain, 0.146 to 0.230</span></div><div><b>0.043</b><span>scatter to exceed</span></div></div>
+   <p>The network got its five timing numbers raw. They mix seconds with ratios and spread over different ranges, which can make training harder. So I subtracted each one’s average and divided by its standard deviation, using only the patients each network trained on.</p>
+   <p>The gain is about twice the scatter, and all five runs improved. Ventricular beats improved too, from 0.905 to 0.933. Most of the early-beat gain is among the beats it is most sure about. Its ranking across all beats, measured by ROC-AUC, hasn’t changed. I kept it.</p>
+  </div></details>
+  <details data-ref="0.230"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>+0.054</b><span>gain, 0.230 to 0.284</span></div><div><b>0.057</b><span>scatter to exceed</span></div></div>
+   <p>Recording 207 has episodes of ventricular flutter, a very fast rhythm with no beats marked inside. My code counted each episode as one R-R interval, up to 100 seconds long. Six such intervals stretched the scale I had just added.</p>
+   <p>I fixed this by leaving those intervals out. They measure how long an episode lasted, not the time between two beats. <a href="https://github.com/bemoody/wfdb/blob/master/app/bxb.c">PhysioNet’s beat-scoring tool</a> does the same when ventricular flutter or fibrillation, which share one marker, falls inside an interval. Beats right beside an episode then had no valid interval on one side, so 11 of the recording’s 1,858 beats were dropped. This network isn’t built to detect flutter. It focuses on single early and ventricular beats.</p>
+   <p>The early-beat gain is just inside the scatter, so I don’t count it. I had decided beforehand to keep the fix unless a score fell clearly.</p>
+  </div></details>
+  <details data-ref="0.284"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>−0.008</b><span>change, 0.284 to 0.276</span></div><div><b>0.064</b><span>scatter to exceed</span></div></div>
+   <p>One layer holds 97% of the network’s weights, and I thought a smaller network might memorize less and generalize better to new patients. Global average pooling reduces each feature map to one number, which cuts the network from 202,355 weights to 7,795.</p>
+   <p>It also gives timing more weight. The timing inputs go from 0.3% of that layer’s inputs to 20%, and timing is the main clue to an early beat. A smaller file, 17.5 KB instead of 208 KB, was a bonus. File size isn’t a limit at this stage, so I had decided beforehand that it wouldn’t decide the result.</p>
+   <p>The small network had to win on the early-beat score. It tied, so I kept the larger one. The small one also trained unreliably. One finished model flagged every normal beat in the test recordings. Making it train steadily is a separate experiment for later.</p>
+  </div></details>
+  <details data-ref="0.284"><summary><canvas role="img"></canvas><span></span></summary><div>
+   <div class="big"><div><b>−0.030</b><span>change, 0.284 to 0.255</span></div><div><b>0.069</b><span>scatter to exceed</span></div></div>
+   <p>My training half has only 22 recordings, and one of them holds about 41% of its early beats. So I added beats from 31 patients in the <a href="https://physionet.org/content/incartdb/">INCART database</a>, to training only. A control run repeated my existing beats instead, to the same training size. That separates the effect of new patients from the effect of more training.</p>
+   <p>Neither one beat the scatter. The control scored 0.291. I kept the original training set. This test could have missed a gain smaller than about 0.10, so it doesn’t show that more patients can’t help.</p>
+  </div></details>
+  <canvas id="axis"></canvas>
+ </div>
+ <p class="note">The score is the area under the precision-recall curve for early beats against normal ones, from 0 to 1. The thick mark is the average of three or five runs. In an open row, the hollow mark is the score it was compared with, and the scatter is the larger standard deviation of the two.</p>
+ <p><b>Changes after the experiments</b></p>
+ <details><summary>Separate patients to decide when to stop</summary><div>
+  <p>In the experiments, each network stopped training at the best moment for the same patients it was then scored on. That gave the scores an unfair advantage. When I trained for a fixed number of passes instead, the early-beat score fell from 0.284 to 0.145. Part of that drop may be the lost benefit of stopping at a good moment.</p>
+  <p>I set aside other patients to decide when to stop, and the score rose to 0.205. That gain of 0.060 only just beat the scatter of 0.055.</p>
+ </div></details>
+ <details><summary>A second database</summary><div>
+  <p>MIT-BIH gave me only 44 recordings to work with. Networks trained only on it missed too many abnormal beats in recordings from elsewhere. One reason was the cutoff. Set on MIT-BIH, it flagged too few beats in the new recordings.</p>
+  <p>So I added 159 patients from VitalDB to the training and set the cutoff on other VitalDB patients.</p>
+ </div></details>
+ <details><summary>Equal weights for every beat type</summary><div>
+  <p>My usual setting in earlier training counted a mistake on a normal beat three times as much as one on an abnormal beat. I made them equal for the final network because missing an abnormal beat is worse than a false alarm.</p>
+  <p>I made this change together with the second database, so I can’t separate their effects. Most of the improvement came from the new cutoff, not from the training.</p>
+ </div></details>
+ <h3 style="font-size:28px;line-height:1.15;letter-spacing:-.02em;margin-top:24px">The final model</h3>
+ <div class="big"><div><b>99.9%</b><span>of ventricular beats flagged as abnormal</span></div><div><b>94.9%</b><span>of early beats flagged as abnormal</span></div><div><b>12.1%</b><span>of normal beats flagged by mistake</span></div></div>
+ <p>This is the network on this page, rounded to 8 bits for the chip. I tested it once, on 177 patients from the <a href="https://doi.org/10.13026/axd6-wm13">VitalDB Arrhythmia Database</a>, which holds recordings of surgical patients in Seoul. I didn’t use them to train it, set its cutoff, or pick which training run to keep. The numbers leave out atrial fibrillation, which it isn’t meant for, and some slow, regular rhythms that the database groups with early beats. Counting those, it flags 75.5% of early beats.</p>
+ <p>The cost of catching so many abnormal beats is false alarms. About 6 in 10 alerts are wrong. I accepted that because here, missing an abnormal beat is worse.</p>
+ <details><summary>How I trained this network</summary><div>
+  <p>It learned from 159 VitalDB patients and 25 MIT-BIH recordings. Another 40 patients and 10 recordings decided when to stop, which was after 15 passes.</p>
+  <p>I trained it three times from different random starts. A further 68 patients decided which run to keep. I kept the one that missed the smallest share of ventricular and early beats. The network and its cutoff were saved in the project’s history before the test ran.</p>
+ </div></details>
+ <details><summary>What it still gets wrong</summary><div>
+  <p>False alarms depend heavily on the patient. Of the 141 patients with normal beats in these results, half had 3.5% or fewer flagged. A quarter had more than 15%. Five patients caused 34% of all false alarms.</p>
+  <p>The test patients are new to the network, but they come from the same hospital in Seoul as the VitalDB patients it trained on. Another hospital may have different patients and equipment. I haven’t tested this network at a hospital it never trained on, and its results there could be worse.</p>
+  <p>The test used beat positions marked in the database. A device will have to find each beat itself.</p>
+ </div></details>
+ <details><summary>Why I test on new patients</summary><div>
+  <p>Beats from one person look alike. If the same person appears in training and in the test, the network can recognize the person and score too well.</p>
+  <p>For my experiments I used the inter-patient split from de Chazal’s paper, with 22 recordings for training and 22 for testing. The one known overlap is recordings 201 and 202, which come from the same person, so I also scored that test without 202.</p>
+  <p>The chart of experiments above compares versions of the network. A fair score has to come from patients a network didn’t learn from. So I used five-fold cross-validation, a way to train and score each version several times.</p>
+  <p>I divided 21 of the 22 training recordings into five groups. For each dot, I trained five networks. Each learned from four groups and was scored on the fifth, so every group got a turn. Recording 201 was always used for training and never scored, because the same person is in the test half. I judged each change by these scores, never by the test recordings.</p>
+  <p>The held-out patients also decided when training stopped, so the chart’s scores are too high to expect on new patients. The rows can still be compared with each other.</p>
+  <p>The final network learned from recordings in both halves, so I tested it on VitalDB instead. Each VitalDB patient is in only one group, for training, choosing, or testing.</p>
+ </div></details>
+</div></section>
+
+<section class="ch" id="chip" data-n="Onto a chip"><div class="txt">
+ <h2>Making it fit on a chip</h2>
+ <p>The goal is to run the network on an ESP32-S3, a chip that costs a few dollars, without internet or a graphics card. To fit, the network is quantized, which rounds every weight from 32 bits to 8. The code on the chip is C/C++, and TensorFlow Lite Micro runs the network.</p>
+ <div><label for="bits" id="bitsText"></label><input type="range" id="bits" min="0" max="6" step="1" value="2"></div><div class="big" id="bitsOut"></div>
+ <p class="note">This rounds the real weights in your browser and reruns all 106 beats. The real export also rounds the signals between layers.</p>
+ <p>My first version lost almost half its precision when quantized. I suspected that large timing values were being cut off, tested that, and was wrong. The cause was the order of two steps inside the network. With them swapped, rounding costs almost nothing.</p>
+ <details><summary>How quantization works</summary><div>
+  <p>Jacob and colleagues at Google showed how to store each number as a whole number q and share one scale S and one zero point Z:</p><p class="eq">real = S × (q − Z)</p>
+  <p>The chip then needs only whole-number arithmetic, which is fast and cheap. On my computer the network needed about 17 KB of working memory, slightly more than the 16 KB I had set aside, so I still have to measure it on the chip.</p>
+  <p>In my first version, precision fell from 0.81 to 0.43. Batch normalization came after the activation, where the TensorFlow Lite converter couldn’t merge it into the layer before. That left some signals only four or five usable levels out of 256, and the normalization then amplified the rounding error 100 to 300 times.</p>
+  <p>Swapping the order gave 0.853 before rounding and 0.852 after, on the test split I used then. The paper builds rounding into training. I round afterward, which is called post-training quantization, because little was left to recover. I haven’t compared the two fairly.</p>
+  <p>An earlier quantized model has run on the chip with made-up input. Feeding it a live ECG is still to do.</p>
+ </div></details>
+</div></section>
+
+<section class="ch wide" id="papers" data-n="Papers"><div class="txt">
+ <h2>Papers I used</h2>
+ <p>Here is what I took from each one, and where I did something different to improve the model or test it more strictly.</p>
+ <div>
+ <div class="pair"><h3>Testing on new patients</h3><p><a href="https://doi.org/10.1109/TBME.2004.827359">De Chazal and colleagues, 2004</a>. For my experiments I use their split, with 22 recordings to learn from and 22 others to test on. I also leave out the same four recordings, from patients with pacemakers.</p><p>Like them, I chose between versions in my experiments using only the training half. One run can look good by luck, so I also repeated each comparison from different random starts. A gain had to beat the variation between them.</p></div>
+ <div class="pair"><h3>Shape and rhythm</h3><p>The idea of combining a beat’s shape with the intervals around it came from the same paper.</p><p>They measured shape with hand-designed rules. My network learns it from a spectrogram. They sorted beats into five types and I leave two out, so our scores aren’t directly comparable.</p></div>
+ <div class="pair"><h3>Beat types, window, and filter</h3><p><a href="https://doi.org/10.3390/bioengineering13050532">Zambrano-de la Torre and colleagues, 2026</a>. This is the closest project to mine, on an even smaller chip. My three beat types, 250-sample window, and 0.5 to 40 Hz filter come from here.</p><p>They split by beat, so one person can be in both training and test, which they point out. I split by patient, because the network should work on people it has never seen. My network reads a spectrogram, while theirs reads the filtered ECG. I also give mine the timing between beats, because early beats can have a normal shape.</p></div>
+ <div class="pair"><h3>Focal loss</h3><p><a href="https://arxiv.org/abs/1708.02002">Lin and colleagues, 2017</a>. They built it to find objects in photos, where most of the image is background. I use it so that easy normal beats don’t dominate training.</p><p>I tested two other ways to weight the beat types, one of them aimed at finding more early beats. Neither helped early beats by more than the scatter between runs, so I kept the paper’s settings for the experiments. The final network weights every type equally.</p></div>
+ <div class="pair"><h3>Quantization</h3><p><a href="https://arxiv.org/abs/1712.05877">Jacob and colleagues, 2018</a>. They showed how to run a network on whole numbers alone, with batch normalization merged into the layer before it. <a href="https://arxiv.org/abs/2010.08678">TensorFlow Lite Micro</a>, from David and colleagues in 2021, runs the network on the chip.</p><p>They simulate rounding during training. I round afterward, which they warn can hurt small networks. Mine worked once I fixed the order of the layers.</p></div>
+ </div>
+</div></section>
+
+<section class="ch wide" id="next" data-n="Future work"><div class="txt">
+ <h2>Future work</h2>
+ <p>These are my next steps, with the papers behind them.</p>
+ <div>
+ <div class="pair"><h3>An analog front end</h3><p><a href="https://doi.org/10.1109/JSSC.2007.894804">Yazicioglu and colleagues, 2007</a>. They built a low-power circuit that amplifies and filters heart, brain, and muscle signals from electrodes, for portable devices.</p><p>An analog front end (AFE) like this would sense the heart’s electrical signal through electrodes, then amplify and filter it for the chip. I haven’t designed one yet, and I still need to measure how well the network works with its signal.</p></div>
+ <div class="pair"><h3>Finding each beat</h3><p><a href="https://doi.org/10.1109/TBME.1985.325532">Pan and Tompkins, 1985</a>. They detect each QRS complex in real time.</p><p>For now I use the experts’ beat markers. On the chip, the network will need a detector like this one, and I have to measure how much its mistakes cost.</p></div>
+ <div class="pair"><h3>A smaller network</h3><p><a href="https://arxiv.org/abs/1710.01878">Zhu and Gupta, 2017</a>. They found that a large network with most connections removed beats a small one that keeps them all, at the same memory.</p><p>Many of my network’s connections already fade during training. I want to test whether removing them makes it smaller without hurting its scores.</p></div>
+ <div class="pair"><h3>A live device</h3><p><a href="https://doi.org/10.3390/bios16030157">Ghosh and colleagues, 2026</a>. They built a brain-signal device that stores data and also streams it to the cloud.</p><p>First I need to run the network on the chip with a live ECG. Then I want to store results on the device and send them on when there is a connection.</p></div>
+ </div>
+</div></section>
+
+<section class="ch hero" id="end" data-n="The end" style="min-height:0;padding-top:60vh"><div class="title">
+ <h2>Your heart has beaten about <span id="beats">2</span> times since you got here</h2>
+ <div class="row"><button class="go ride">Ride a beat</button><button id="top">Back to the start</button></div>
+ <p class="by"><b>Ryan Meenan</b><a href="https://github.com/ryanm776">GitHub</a><a href="https://www.linkedin.com/in/ryan-meenan">LinkedIn</a></p>
+ <p class="note" style="color:var(--ink)">I built and tested the model in Python with TensorFlow, Keras, NumPy, SciPy, pandas, scikit-learn, and WFDB. The chip runs C/C++ with Arduino and TensorFlow Lite Micro. This page is JavaScript with three.js. The <a href="https://github.com/ryanm776/ecg-edge" style="pointer-events:auto">project repository</a> has the code, more than 200 automated tests, and the full experiment log.</p>
+ <p class="note" style="max-width:74ch">This is a student research project, still in development, and not a medical device. The ECGs are real recordings from the <a href="https://physionet.org/content/mitdb/" style="pointer-events:auto">MIT-BIH Arrhythmia Database</a> (<a href="https://doi.org/10.1109/51.932724" style="pointer-events:auto">Moody and Mark, 2001</a>), shared through PhysioNet (<a href="https://doi.org/10.1161/01.CIR.101.23.e215" style="pointer-events:auto">Goldberger and colleagues, 2000</a>). The network also learned from the VitalDB Arrhythmia Database (<a href="https://doi.org/10.13026/axd6-wm13" style="pointer-events:auto">Eun and colleagues, 2026</a>), part of VitalDB (<a href="https://doi.org/10.1038/s41597-022-01411-5" style="pointer-events:auto">Lee and colleagues, 2022</a>). The ones the network reads are from four MIT-BIH patients it never trained on. Its weights, activations, and decisions are real and run in your browser. The brain surface is the <a href="https://surfer.nmr.mgh.harvard.edu/" style="pointer-events:auto">FreeSurfer</a> average of 40 people. The heart and chip are stylized, and where each neuron sits is an illustration.</p>
+</div></section>
+</main>
+
+<aside id="who" class="hud" hidden aria-live="polite"></aside>
+<p id="flat">The 3D view needs WebGL, which is turned off in this browser. You can still read the text.</p>
+<p id="says" aria-live="polite" hidden></p><button id="skip" class="hud" hidden>Skip</button>
+
+<script src="data.js"></script>
+<script src="heart.js"></script>
+<script src="noise.js"></script>
+<script src="net.js"></script>
+<script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

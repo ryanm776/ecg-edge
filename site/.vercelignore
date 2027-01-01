@@ -1,0 +1,6 @@
+# Only the files the page loads are deployed
+CLAUDE.md
+README.md
+*.py
+__pycache__
+.env*
