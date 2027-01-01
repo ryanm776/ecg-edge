@@ -282,7 +282,7 @@ class UnrealBloomPass extends Pass {
 			renderer.setRenderTarget( null );
 			this.fsQuad.render( renderer );
 
-		} else {
+		} else if ( ! this.separate ) { // local change: with `separate` set, the caller adds renderTargetsHorizontal[ 0 ] itself
 
 			renderer.setRenderTarget( readBuffer );
 			this.fsQuad.render( renderer );

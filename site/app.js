@@ -27,7 +27,7 @@ function result(b) {
 
 /* ---------- scene ---------- */
 const sc = $("scene"); let gl;
-try { gl = new THREE.WebGLRenderer({ canvas: sc, antialias: true, powerPreference: "high-performance" }); } catch (e) { document.body.classList.add("flat"); throw e; }   // without WebGL the text still reads, and a note says why nothing moves
+try { gl = new THREE.WebGLRenderer({ canvas: sc, antialias: LITE, powerPreference: "high-performance" }); } catch (e) { document.body.classList.add("flat"); throw e; }   // without WebGL the text still reads, and a note says why nothing moves
 gl.outputColorSpace = THREE.LinearSRGBColorSpace;               // the shaders below write screen colours directly
 let ratio = Math.min(devicePixelRatio, LITE ? 1.75 : 2);        // phones: fewer pixels, no bloom pass, and half the frames when nothing moves
 if (window.KEEP) window.GLI = gl;                                // tests only
@@ -647,17 +647,19 @@ const RATE = () => trip ? (trip.phase === 1 ? .2 : .5) : 1;
 /* ---------- camera ---------- */
 class Finish extends Pass {                                         // a lens: highlights roll off instead of clipping, corners fall away, and fine grain hides banding
   constructor() {
-    super(); this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { a: { value: null }, T: { value: 0 } }, vertexShader: "varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}",
-      fragmentShader: `uniform sampler2D a;uniform float T;varying vec2 u;void main(){vec2 d=u-.5;float v=dot(d*vec2(1.,.62),d*vec2(1.,.62));vec3 c=pow(max(texture2D(a,u).rgb,0.),vec3(2.2))*1.12*(1.-1.1*v*(1.+v));
+    super(); this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { a: { value: null }, b: { value: bloom.renderTargetsHorizontal[0].texture }, g: { value: 1 }, T: { value: 0 } }, vertexShader: "varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}",
+      fragmentShader: `uniform sampler2D a,b;uniform float T,g;varying vec2 u;void main(){vec2 d=u-.5;float v=dot(d*vec2(1.,.62),d*vec2(1.,.62));vec4 B=texture2D(b,u);vec3 c=pow(max(texture2D(a,u).rgb+B.rgb*B.a*g,0.),vec3(2.2))*1.12*(1.-1.1*v*(1.+v));
         float m=max(c.r,max(c.g,c.b)),t=m<.45?m:.45+.55*(1.-exp(-(m-.45)/.55));c*=t/max(m,1e-5);c=mix(c,vec3(t),.5*smoothstep(1.1,5.,m));c=pow(c,vec3(1./2.2));c=mix(c,c*c*(3.-2.*c),.18);
         c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+T)*43758.5453)-.5)*.016;gl_FragColor=vec4(c,1.);}` }));
   }
   setSize() { }
-  render(gl, to, from) { const u = this.quad.material.uniforms; u.a.value = from.texture; u.T.value = calm ? 0 : clock % 7; gl.setRenderTarget(this.renderToScreen ? null : to); this.quad.render(gl); }
+  render(gl, to, from) { const u = this.quad.material.uniforms; u.a.value = from.texture; u.g.value = bloom.enabled ? 1 : 0; u.T.value = calm ? 0 : clock % 7; gl.setRenderTarget(this.renderToScreen ? null : to); this.quad.render(gl); }
 }
 const view = { yaw: 0, pitch: 0, fly: 1, p: null, t: v3(), side: 0, up: 0 }; let W = 1, H = 1, down = null;
-const comp = LITE ? null : new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), bloom = LITE ? null : new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, .55); if (comp) { comp.addPass(new RenderPass(scene, cam)); comp.addPass(bloom); comp.addPass(new Finish()); } let fancy = !LITE;
-function size() { W = sc.clientWidth; H = sc.clientHeight; gl.setPixelRatio(ratio); gl.setSize(W, H, false); if (comp) { comp.setPixelRatio(ratio); comp.setSize(W, H); } cam.aspect = W / H; ribbon.material.uniforms.asp.value = W / H; layout(); measure(); drawLog(); drawNoise(); drawFocal(); if (place === "wave") drawSlice(); }
+const comp = LITE ? null : new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), bloom = LITE ? null : new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, .55); if (comp) { comp.addPass(new RenderPass(scene, cam)); comp.addPass(bloom); bloom.separate = true; comp.addPass(new Finish()); }   // Finish adds the glow, so the 4x buffer is resolved once a frame
+const lighter = comp ? [() => samples(2), () => ratio = Math.min(ratio, 1), () => bloom.enabled = false, () => { samples(0); ratio *= .75; }] : [() => ratio = Math.max(1, ratio * .8), () => ratio = 1];   // what a slow machine gives up, in order
+function samples(n) { for (const t of [comp.renderTarget1, comp.renderTarget2]) { t.dispose(); t.samples = n; } }
+function size() { W = sc.clientWidth; H = sc.clientHeight; gl.setPixelRatio(ratio); gl.setSize(W, H, false); if (comp) { comp.setPixelRatio(ratio); comp.setSize(W, H); for (const t of [comp.renderTarget1, comp.renderTarget2]) gl.properties.get(t).__ignoreDepthValues = true; } cam.aspect = W / H; ribbon.material.uniforms.asp.value = W / H; layout(); measure(); drawLog(); drawNoise(); drawFocal(); if (place === "wave") drawSlice(); }
 const A = v3(), UP = v3(0, 1, 0), A2 = v3(), T2 = v3();
 function shot(c, eye, to) {                                          // where the camera stands in one chapter
   const k = c.k, p = clamp((S - c.top) / Math.max(1, c.h - VH * .6), 0, 1), sway = calm || down ? 0 : Math.sin(clock / 4.5) * .05;
@@ -715,12 +717,12 @@ $("tagW").textContent = D.log[WIN]?.text ?? "";
 
 /* ---------- loop ---------- */
 const fr = new THREE.Frustum(), ball = new THREE.Sphere(), seen = (c, r) => fr.setFromProjectionMatrix(M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).intersectsSphere(ball.set(c, r));   // skip what is out of view
-let last = performance.now(), owed = 0, slowFor = 0, odd = false; const Q = new THREE.Quaternion(), M4 = new THREE.Matrix4(), S3 = v3(), born = last;
+let last = performance.now(), owed = 0, slowFor = 0, pace = 1 / 60, odd = false; const Q = new THREE.Quaternion(), M4 = new THREE.Matrix4(), S3 = v3(), born = last;
 function frame(now) {
   requestAnimationFrame(frame);
   const idle = LITE && !trip && !down && now - moved > 1200; if (idle && (odd = !odd)) return;   // a still phone draws every other frame
   const real = (now - last) / 1000, dt = Math.min(.05, real); last = now; clock += dt; const rate = RATE();
-  if (!idle && !document.hidden && now - born > 5000 && real < .5) { slowFor = real > (LITE ? .04 : .026) ? slowFor + real : Math.max(0, slowFor - real * 2); if (slowFor > 2 && !window.KEEP) { slowFor = 0; if (fancy && ratio <= 1.25) { fancy = false; size(); } else if (ratio > 1) { ratio = Math.max(1, ratio * .8); size(); } } }
+  if (!idle && !document.hidden && now - born > 5000 && real < .5) { pace += (real - pace) * Math.min(1, real); slowFor = pace > (LITE ? .04 : .0205) ? slowFor + real : 0; if (slowFor > 2 && lighter.length && !window.KEEP) { slowFor = 0; pace = 1 / 60; lighter.shift()(); size(); } }
   if (!replayTimer && !unfolded) owed += dt * FS * rate; while (owed >= 1) { emit(); owed--; } beatT += dt * rate; since += dt * rate; follow(); veil();
   unfolding(dt); for (const f of [...flying]) if (!unfolded && count - f.at >= BUF) { flying.splice(flying.indexOf(f), 1); fire(f); }
   const e = 1 - Math.exp(-dt * 3.2), w = k => trip ? 0 : W8[k] || 0, chipW = w("chip"), gone = Math.max(chipW, mo), body = trip || ["home", "heart", "trip", "clean", "wave", "end", "papers"].some(k => W8[k] > .01);
@@ -746,7 +748,7 @@ function frame(now) {
   act.set(cut.shape ? 0 : flare(0) * .8, cut.rhythm ? 0 : flare(48) * .8, flare(56) * .55, flare(120) * .6);
   const inside = trip?.phase === 1; fibre.uniforms.dim.value += ((inside ? .45 : chipW > .5 ? .55 : place === "home" || sel >= 0 ? 1 : .95 + (1.15 - .95) * mo) * (learning() ? Math.min(1, 700 / drawn) ** (2.6 - mo) : 1) - fibre.uniforms.dim.value) * (learning() && drawn > 1500 ? 1 : unfolded ? 1 - Math.exp(-dt * 12) : e); halo.material.uniforms.px.value = H * ratio * (inside ? .35 : LITE ? 1.9 : 1.6) * (1 - .6 * chipW); if (bloom) bloom.strength += ((inside ? .14 : .3) - bloom.strength) * e;
   fibre.uniforms.now.value = since; fibre.uniforms.px.value = .62 / H; drawCells(); steer(dt); scene.updateMatrixWorld(); cam.updateMatrixWorld();
-  fancy ? comp.render(dt) : gl.render(scene, cam);
+  comp ? comp.render(dt) : gl.render(scene, cam);
   // labels
   label();
   const open = !trip && place === "home" && S > VH * (small() ? 1 : .55);
@@ -765,4 +767,5 @@ addEventListener("contextrestored", () => { clearTimeout(redrawing); redrawing =
   if (location.hash && performance.getEntriesByType("navigation")[0]?.type === "navigate") { land(); addEventListener("load", land, { once: true }); } addEventListener("hashchange", land);
 }
 setInterval(() => { if (!document.hidden && place !== "end") $("beats").textContent = Math.max(2, Math.round((performance.now() - born) / 60000 * 70)).toLocaleString(); }, 2000);
+{ const hid = [], cut = []; scene.traverse(o => { if (!o.visible) hid.push(o); if (o.frustumCulled) cut.push(o); }); hid.forEach(o => o.visible = true); cut.forEach(o => o.frustumCulled = false); comp ? comp.render(0) : gl.render(scene, cam); hid.forEach(o => o.visible = false); cut.forEach(o => o.frustumCulled = true); }   // draw everything once, unseen, so nothing stalls the first time it scrolls into view
 requestAnimationFrame(frame);
