@@ -469,7 +469,7 @@ $("top").onclick = () => go("home");
 function follow() {                                                 // how far each chapter has taken over from the one before
   let now = 0; CH.forEach((c, i) => { c.f = i ? ease(clamp((S - c.top + VH * .7) / (VH * .8), 0, 1)) : 1; if (c.f > .5) now = i; });
   CH.forEach((c, i) => { W8[c.k] = c.w = c.f * (1 - (CH[i + 1]?.f ?? 0)); });
-  const k = CH[now].k; if (k !== place && !trip) { enter(k); arrive(now); } dial();
+  const k = CH[now].k; if (k !== place && !trip) { enter(k); arrive(now); } dial(); resolve();
   $("line").style.setProperty("--p", S / Math.max(1, document.documentElement.scrollHeight - innerHeight));
   $("sound").classList.toggle("away", small() && (k === "home" ? S > VH * .45 : k !== "end"));   // on a phone, it shows only on the opening view and beside "Ride a beat", because in between it would cover the text
   $("scrim").style.opacity = trip || small() ? 0 : CH.reduce((a, c) => a + (SIDE.has(c.k) ? c.w : 0), 0).toFixed(3);
@@ -609,11 +609,16 @@ function dial() {                                                   // a quiet c
   const t = performance.now(); if (leap && t > leap.until) leap = null; if (leap || trip) mark = S; if (Math.abs(S - mark) < VH / 3) return; mark = S;
   if (t - clicked > 180) { clicked = t; note(1500, .03, .04, "triangle", 0, 700, .002); }
 }
-function arrive(i) {                                                // each chapter has its own note, one step higher than the last, and the end resolves the scale
-  const t = performance.now(), k = CH[i].k; if (leap ? leap.k !== k : t - chimed < 250 || t - rung[k] < 1500) return; chimed = rung[k] = t;
-  if (i === CH.length - 1) [5, 7, 8, 10].forEach((n, j) => note(pitch(n), 1.8, .055, "sine", j * .11, 0, .02)); else { const v = .11 * (196 / pitch(i)) ** .6; note(pitch(i), .9, v, "sine", 0, 0, .02); note(pitch(i) * 2, .5, v / 5, "sine", .02, 0, .02); }   // higher notes sound louder, so they play softer
+function arrive(i) {                                                // each chapter has its own note, one step higher than the last. The end has its own chord, in resolve()
+  const t = performance.now(), k = CH[i].k; if (k === "end" || (leap ? leap.k !== k : t - chimed < 250 || t - rung[k] < 1500)) return; chimed = rung[k] = t;
+  const v = .11 * (196 / pitch(i)) ** .6; note(pitch(i), .9, v, "sine", 0, 0, .02); note(pitch(i) * 2, .5, v / 5, "sine", .02, 0, .02);   // higher notes sound louder, so they play softer
 }
 
+let resolved = false;
+function resolve() {                                                // the closing chord plays each time the page reaches the bottom, at any speed. Half a screen back up readies it again
+  const left = (document.documentElement.scrollHeight - innerHeight - S) / VH; if (left > .5) resolved = false; if (left > .3 || resolved || trip) return;
+  resolved = true; [5, 7, 8, 10].forEach((n, j) => note(pitch(n), 1.8, .055, "sine", j * .11, 0, .02));
+}
 function climb(n) { if (n <= trip.step) return; trip.step = n; note(pitch(n), .9, .085 * (196 / pitch(n)) ** .5, "sine", 0, 0, .02); }   // a ride climbs the scale, one note per stretch of road and per neuron
 
 /* ---------- the stream of beats ---------- */
