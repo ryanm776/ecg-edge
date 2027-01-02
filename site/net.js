@@ -2,7 +2,7 @@
 // Works for the Flatten model and the global-average-pooling one (DATA.pooled).
 var NET = (() => {
   const D = (typeof window !== "undefined" ? window : globalThis).DATA;
-  const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const bytes = s => { const t = atob(s), o = new Uint8Array(t.length); for (let i = 0; i < o.length; i++) o[i] = t.charCodeAt(i); return o; };   // a plain loop: Uint8Array.from is many times slower
   const f16 = s => {
     const u = new Uint16Array(bytes(s).buffer), o = new Float32Array(u.length);
     for (let i = 0; i < u.length; i++) {
