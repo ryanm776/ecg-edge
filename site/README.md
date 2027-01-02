@@ -48,7 +48,7 @@ While Replay runs, `replayTimer` is set and the heartbeats pause. One beat stays
 
 - `STUDIO` in `app.js` is the shared lighting code: one warm softbox overhead and one cool strip on the right, fixed in the world. The brain, neurons, heart, blood cells, blocks and chip all use it.
 - `FORM` holds the objects built from the 396 blocks: the spectrogram (`wave`) and the towers (`test`). `morph()` moves the blocks from one to the next, and a chapter without a form lets them lie flat. To add an object, add an entry to `FORM` under its chapter id.
-- `BARE` lists the chapters whose text has no panel on a phone. There, `veil()` fades out text that would cover the object in the top 42% of the screen, and taps on faded fold-outs are ignored.
+- `morph()` moves the 396 blocks. Its `flow` glides at the camera's pace, because a phone reports scrolling in uneven steps and blocks tied straight to the page stutter.
 
 ## Wording
 

@@ -29,7 +29,7 @@ function result(b) {
 const sc = $("scene"); let gl;
 try { gl = new THREE.WebGLRenderer({ canvas: sc, antialias: LITE, powerPreference: "high-performance" }); } catch (e) { document.body.classList.add("flat"); throw e; }   // without WebGL the text still reads, and a note says why nothing moves
 gl.outputColorSpace = THREE.LinearSRGBColorSpace;               // the shaders below write screen colours directly
-let ratio = Math.min(devicePixelRatio, LITE ? 1.75 : 2);        // phones: fewer pixels, no bloom pass, and half the frames when nothing moves
+let ratio = Math.min(devicePixelRatio, LITE ? 1.75 : 2);        // phones: fewer pixels and no bloom pass
 if (window.KEEP) window.GLI = gl;                                // tests only
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .8, 4000), brainAt = new THREE.Group(), brain = new THREE.Group(), heart = new THREE.Group();
 scene.add(brainAt, heart); brainAt.add(brain); brain.position.set(0, -14, -18); brainAt.rotation.y = -1.25;
@@ -335,8 +335,10 @@ function spotlight() {                                              // an open r
   F.row.forEach((r, i) => { for (let j = i * 3; j < i * 3 + 3; j++) F.c[j] = F.full[j] * (any && !rows[r].open ? .3 : 1); });
   $("tagW").hidden = any && !rows[WIN]?.open; pair = [];             // an empty pair makes the next show() send the colours again
 }
-function morph() {                                                  // a chapter without a form lets its neighbour's blocks lie flat
-  let i = CH.length - 1; while (i && CH[i].f <= 0) i--; const f = CH[i].f, b = forms[CH[i].k], a = i && f < 1 ? forms[CH[i - 1].k] : null;
+let flow = 0;                                                       // chapters passed so far, such as 3.4. It glides like the camera, because a phone reports scrolling in uneven steps
+function morph(dt) {                                                // a chapter without a form lets its neighbour's blocks lie flat
+  let j = CH.length - 1; while (j && CH[j].f <= 0) j--; const goal = j ? j - 1 + CH[j].f : 0; flow = calm || Math.abs(goal - flow) > 1 ? goal : flow + (goal - flow) * (1 - Math.exp(-dt * 9));
+  const i = Math.ceil(flow), f = i ? flow - i + 1 : 1, b = forms[CH[i].k], a = i && f < 1 ? forms[CH[i - 1].k] : null;
   if (matter.m.visible = !trip && !!(b ? a || f > .02 : a && f < .98)) { matter.show(a || (f < 1 ? b.rest : pair[1] === b ? pair[0] : b.rest), b || a.rest); matter.u.f.value = f; matter.u.t.value = since; }
 }
 
@@ -451,21 +453,16 @@ function layout() {
 }
 
 /* ---------- chapters: scrolling is the only navigation ---------- */
-const CH = [...document.querySelectorAll(".ch")].map(el => ({ el, k: el.id, n: el.dataset.n, top: 0, h: 1, f: 0, w: 0 })), W8 = {}, BARE = new Set(["test"]), SOFT = { next: .74, papers: .87, clean: .1 }, SIDE = new Set(["heart", "clean", "wave", "see", "hear", "decide", "learn", "test", "chip"]);
+const CH = [...document.querySelectorAll(".ch")].map(el => ({ el, k: el.id, n: el.dataset.n, top: 0, h: 1, f: 0, w: 0 })), W8 = {}, SOFT = { next: .74, papers: .87, clean: .1 }, SIDE = new Set(["heart", "clean", "wave", "see", "hear", "decide", "learn", "test", "chip"]);
 let finale = { s: 1, up: .17 }, S = 0, VH = 1, moved = 0, mark = 0, chimed = 0, leap = null; const rung = {};
-const bare = [...document.querySelectorAll(".txt > *")].filter(el => BARE.has(el.closest(".ch").id)).map(el => ({ el, top: 0, h: 0, m: "" }));
-const measure = () => { VH = innerHeight; for (const c of CH) { c.top = c.el.offsetTop; c.h = c.el.offsetHeight; c.x = c.el.querySelector(".txt,.title").getBoundingClientRect().left; } for (const b of bare) { const r = b.el.getBoundingClientRect(); b.top = r.top + scrollY; b.h = r.height; }
+const measure = () => { VH = innerHeight; for (const c of CH) { c.top = c.el.offsetTop; c.h = c.el.offsetHeight; c.x = c.el.querySelector(".txt,.title").getBoundingClientRect().left; }
   const f = (document.querySelector("#end h2").getBoundingClientRect().top + scrollY - document.documentElement.scrollHeight) / VH + 1, h = .43 / Math.max(1, 1.62 * H / W), s = small() || f < .25 ? 1 : clamp((f - .05) / h, .5, 1);   // on a short window the heart and brain shrink and rise to clear the last heading
   finale = { s, up: small() || f < .25 ? .17 : .485 - Math.min(.315, f - .02 - h * s / 2) }; scrolled(); mark = S; chimed = performance.now(); };   // a new layout moves the page, and that is not scrolling
-function veil() {                                                   // on a phone, text without a panel fades out below the object it would cover
-  for (const b of bare) { const y = VH * .42 - b.top + S, m = !small() || y < -50 ? "" : `linear-gradient(#0000 ${Math.min(y, b.h) | 0}px,#000 ${(y | 0) + 50}px)`; if (m !== b.m) b.el.style.webkitMaskImage = b.el.style.maskImage = b.m = m; }
-}
 const scrolled = () => { S = scrollY; moved = performance.now(); };
 addEventListener("scroll", scrolled, { passive: true }); for (const e of ["scrollend", "wheel", "touchstart"]) addEventListener(e, () => { leap = null; }, { passive: true }); new ResizeObserver(measure).observe(document.querySelector("main"));
 $("line").innerHTML = CH.map(c => `<a href="#${c.k}"><span>${c.n}</span></a>`).join("");
-const landing = c => c.k === "home" ? 0 : c.k === "end" ? 1e7 : c.k === "trip" ? c.top + VH * .1 : small() ? c.top + VH * (BARE.has(c.k) ? .27 : .5) : c.el.querySelector("h2").getBoundingClientRect().top + scrollY - VH * .18;   // every title lands at the same height. A phone leaves room for the object above the text
+const landing = c => c.k === "home" ? 0 : c.k === "end" ? 1e7 : c.k === "trip" ? c.top + VH * .1 : small() ? c.top + VH * .5 : c.el.querySelector("h2").getBoundingClientRect().top + scrollY - VH * .18;   // every title lands at the same height. A phone leaves room for the object above the text
 const go = (k, jump) => { const c = CH.find(c => c.k === k); if (!c) return; if (!jump && !calm) leap = { k, until: performance.now() + 1600 }; scrollTo({ top: landing(c), behavior: jump ? "instant" : calm ? "auto" : "smooth" }); };
-$("test").addEventListener("click", e => { if (e.detail && small() && e.clientY < VH * .42 + 25 && e.target.closest("summary")) e.preventDefault(); });   // on a phone, a tap on a row the towers have faded out does nothing
 addEventListener("pointerdown", e => document.body.classList.toggle("held", !!e.target.closest?.("main"))); addEventListener("pointermove", e => { if (!e.buttons) document.body.classList.remove("held"); }); for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => document.body.classList.remove("held"));   // while text is being selected, the sidebar stays shut and the selection can run past the text's edge
 $("line").onclick = e => { const a = e.target.closest("a"); if (a) { e.preventDefault(); go(a.hash.slice(1)); } };
 $("top").onclick = () => go("home");
@@ -475,7 +472,7 @@ function follow() {                                                 // how far e
   const k = CH[now].k; if (k !== place && !trip) { enter(k); arrive(now); } dial();
   $("line").style.setProperty("--p", S / Math.max(1, document.documentElement.scrollHeight - innerHeight));
   $("sound").classList.toggle("away", small() && (k === "home" ? S > VH * .45 && S < VH : k !== "end"));   // on a phone, it steps aside while the opening text passes
-  $("scrim").style.opacity = trip ? 0 : CH.reduce((a, c) => a + ((small() ? BARE : SIDE).has(c.k) ? c.w : 0), 0).toFixed(3);
+  $("scrim").style.opacity = trip || small() ? 0 : CH.reduce((a, c) => a + (SIDE.has(c.k) ? c.w : 0), 0).toFixed(3);
   $("dim").style.opacity = trip ? 0 : CH.reduce((a, c) => a + c.w * (SOFT[c.k] || 0), 0).toFixed(3);
 }
 const PINS = [["heart", "The heart", "sends the beat", "#ff8c9c", () => heart.localToWorld(v3(20, 74, 0))], ["see", "Sight", "in the visual cortex", SHAPE, () => world(at(20, -98, 34))], ["hear", "Hearing", "in the auditory cortex", RHYTHM, () => world(at(66, -8, -14))],
@@ -584,17 +581,19 @@ function unmeet() { if (sel < 0) return; const back = $("who").contains(document
 
 /* ---------- sound, made on the spot ---------- */
 // Every sound answers something the visitor did. Beats that pass on their own are silent.
+const LOUD = LITE ? 1.5 : .7;                                       // phone speakers are quiet
 let au = null, master, loud = false, woke = 0, clicked = 0;
 const pitch = i => 196 * 2 ** ([0, 2, 4, 7, 9][i % 5] / 12 + Math.floor(i / 5));   // a five-note scale, so any two notes agree
 function wake(e) {                                                   // browsers allow sound only after a click, tap or key press, not after a scroll
   if (!loud || !e.isTrusted || e.key === "Escape" || au?.state === "running") return; woke = performance.now();
-  try { if (!au) { au = new AudioContext(); master = au.createGain(); master.gain.value = .7; master.connect(au.destination); } au.resume().catch(() => { }); } catch { }
+  try { if (!au) { au = new AudioContext(); master = au.createGain(); master.gain.value = LOUD; master.connect(au.destination); } au.resume().catch(() => { }); } catch { }
 }
 for (const e of ["pointerup", "click", "keydown"]) addEventListener(e, wake, { capture: true, passive: true });
-$("sound").onclick = e => { loud = !loud; $("sound").setAttribute("aria-pressed", loud); wake(e); if (au) master.gain.setTargetAtTime(loud ? .7 : 0, au.currentTime, .02); tick("neuron", 4); };
+$("sound").onclick = e => { loud = !loud; $("sound").setAttribute("aria-pressed", loud); if (navigator.audioSession) navigator.audioSession.type = loud ? "playback" : "auto"; wake(e);   // without this, an iPhone on silent mutes the page
+  if (au) master.gain.setTargetAtTime(loud ? LOUD : 0, au.currentTime, .02); tick("neuron", 4); };
 function note(f, len, vol, type = "sine", when = 0, to, soft = .008) { if (!loud || !au || (au.state !== "running" && performance.now() - woke > 400)) return; const t = au.currentTime + when, o = au.createOscillator(), g = au.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + len); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + soft); g.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(g).connect(master); o.start(t); o.stop(t + len + .05); }
 function tick(k, i = 0) {
-  if (k === "lub") { note(78, .16, .24, "sine", 0, 42); note(104, .11, .14, "sine", .26, 58); }
+  if (k === "lub") { note(78, .16, .24, "sine", 0, 42); note(104, .11, .14, "sine", .26, 58); if (LITE) { note(330, .12, .1, "sine", 0, 180); note(420, .09, .06, "sine", .26, 240); } }   // a phone speaker can't play the low notes
   if (k === "N") [329.6, 493.9].forEach((f, j) => note(f, .7, .07, "sine", .3 + j * .09)); if (k === "S") [440, 587.3, 440].forEach((f, j) => note(f, .4, .08, "triangle", .3 + j * .1)); if (k === "V") [196, 146.8].forEach((f, j) => note(f, .9, .11, "triangle", .3 + j * .13));
   if (k === "neuron") note(pitch(i % 10), .5, .1); if (k === "cut") note(420, .5, .1, "sawtooth", 0, 60); if (k === "prune") note(pitch(epoch % 10), .3, .06);
 }
@@ -657,7 +656,7 @@ class Finish extends Pass {                                         // a lens: h
 }
 const view = { yaw: 0, pitch: 0, fly: 1, p: null, t: v3(), side: 0, up: 0 }; let W = 1, H = 1, down = null;
 const comp = LITE ? null : new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), bloom = LITE ? null : new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, .55); if (comp) { comp.addPass(new RenderPass(scene, cam)); comp.addPass(bloom); bloom.separate = true; comp.addPass(new Finish()); }   // Finish adds the glow, so the 4x buffer is resolved once a frame
-const lighter = comp ? [() => samples(2), () => ratio = Math.min(ratio, 1), () => bloom.enabled = false, () => { samples(0); ratio *= .75; }] : [() => ratio = Math.max(1, ratio * .8), () => ratio = 1];   // what a slow machine gives up, in order
+const sharp = ratio, lighter = comp ? [() => samples(2), () => ratio = Math.min(ratio, 1), () => bloom.enabled = false, () => { samples(0); ratio *= .75; }] : [() => ratio = Math.max(1, ratio * .8), () => ratio = 1];   // what a slow machine gives up, in order
 function samples(n) { for (const t of [comp.renderTarget1, comp.renderTarget2]) { t.dispose(); t.samples = n; } }
 function size() { W = sc.clientWidth; H = sc.clientHeight; gl.setPixelRatio(ratio); gl.setSize(W, H, false); if (comp) { comp.setPixelRatio(ratio); comp.setSize(W, H); for (const t of [comp.renderTarget1, comp.renderTarget2]) gl.properties.get(t).__ignoreDepthValues = true; } cam.aspect = W / H; ribbon.material.uniforms.asp.value = W / H; layout(); measure(); drawLog(); drawNoise(); drawFocal(); if (place === "wave") drawSlice(); }
 const A = v3(), UP = v3(0, 1, 0), A2 = v3(), T2 = v3();
@@ -717,13 +716,18 @@ $("tagW").textContent = D.log[WIN]?.text ?? "";
 
 /* ---------- loop ---------- */
 const fr = new THREE.Frustum(), ball = new THREE.Sphere(), seen = (c, r) => fr.setFromProjectionMatrix(M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).intersectsSphere(ball.set(c, r));   // skip what is out of view
-let last = performance.now(), owed = 0, slowFor = 0, pace = 1 / 60, odd = false; const Q = new THREE.Quaternion(), M4 = new THREE.Matrix4(), S3 = v3(), born = last;
+let last = performance.now(), owed = 0, slowFor = 0, pace = 1 / 60, tried = 0; const Q = new THREE.Quaternion(), M4 = new THREE.Matrix4(), S3 = v3(), born = last;
 function frame(now) {
   requestAnimationFrame(frame);
-  const idle = LITE && !trip && !down && now - moved > 1200; if (idle && (odd = !odd)) return;   // a still phone draws every other frame
   const real = (now - last) / 1000, dt = Math.min(.05, real); last = now; clock += dt; const rate = RATE();
-  if (!idle && !document.hidden && now - born > 5000 && real < .5) { pace += (real - pace) * Math.min(1, real); slowFor = pace > (LITE ? .04 : .0205) ? slowFor + real : 0; if (slowFor > 2 && lighter.length && !window.KEEP) { slowFor = 0; pace = 1 / 60; lighter.shift()(); size(); } }
-  if (!replayTimer && !unfolded) owed += dt * FS * rate; while (owed >= 1) { emit(); owed--; } beatT += dt * rate; since += dt * rate; follow(); veil();
+  if (!document.hidden && now - born > 5000 && real < .5) {
+    pace += (real - pace) * Math.min(1, real); slowFor = pace > (LITE ? .024 : .0205) ? slowFor + real : 0;
+    if (slowFor > 2 && lighter.length && !window.KEEP) {
+      if (LITE && tried && pace > tried * .9) { ratio = sharp; lighter.length = 0; }   // fewer pixels didn't help, as when Low Power Mode holds a phone at 30 frames, so it gets them back
+      else { tried = pace; lighter.shift()(); } slowFor = 0; pace = 1 / 60; size();
+    }
+  }
+  if (!replayTimer && !unfolded) owed += dt * FS * rate; while (owed >= 1) { emit(); owed--; } beatT += dt * rate; since += dt * rate; follow();
   unfolding(dt); for (const f of [...flying]) if (!unfolded && count - f.at >= BUF) { flying.splice(flying.indexOf(f), 1); fire(f); }
   const e = 1 - Math.exp(-dt * 3.2), w = k => trip ? 0 : W8[k] || 0, chipW = w("chip"), gone = Math.max(chipW, mo), body = trip || ["home", "heart", "trip", "clean", "wave", "end", "papers"].some(k => W8[k] > .01);
   if (!down && Math.abs(view.yaw) + Math.abs(view.pitch) > 0 && now - moved < 300) { const k = Math.exp(-dt * 1.5); view.yaw *= k; view.pitch *= k; }
@@ -740,7 +744,7 @@ function frame(now) {
   wireR.visible = !cut.rhythm && gone < .9; const quiet = 1 - gone - w("wave") - w("see") - w("clean"); wireR.material.opacity = .75 * Math.max(0, quiet); ribbon.material.uniforms.on.value = 1 - gone; ribbon.visible = gone < .98;
   heart.visible = gone < .98 && seen(hearth, 105); brainAt.visible = seen(home, 115); heart.scale.setScalar(1.12 * (1 - gone)); blood.visible = body; dust.rotation.y = clock * .004;
   if (body) { drops.forEach((d, i) => { d.a += d.v * dt * (1 + 2.5 * fl.vent.value); Q.setFromAxisAngle(d.ax, dt * .4); d.q.premultiply(Q); A.set(hearth.x + Math.cos(d.a) * d.r, hearth.y + d.y + Math.sin(d.a * 2) * 12, Math.sin(d.a) * d.r); blood.setMatrixAt(i, M4.compose(A, d.q, S3.setScalar(d.s * (1 - W8.wave) * clamp((A.distanceTo(home) - 95) / 40, 0, 1) * clamp((A.distanceTo(cam.position) - 60) / 80, 0, 1) * clear(A)))); }); blood.instanceMatrix.needsUpdate = true; }
-  morph(); const pool = room.material.uniforms; pool.T.value = calm ? 0 : clock; pool.a.value.set(hearth.x, 1 - gone, hearth.z); pool.b.value.set(home.x, 1, home.z); pool.s.value.set(stage.x, w("test"), stage.z);
+  morph(dt); const pool = room.material.uniforms; pool.T.value = calm ? 0 : clock; pool.a.value.set(hearth.x, 1 - gone, hearth.z); pool.b.value.set(home.x, 1, home.z); pool.s.value.set(stage.x, w("test"), stage.z);
   chip.visible = chipW > .02; chip.scale.setScalar(Math.max(.01, chipW)); copper.uniforms.on.value = chipW; copper.uniforms.s.value = calm ? .3 : clock * .3; brainAt.scale.setScalar(1 - .5 * chipW); brainAt.position.set(home.x, home.y + 12 * chipW + (chipW ? Math.sin(clock * 1.2) * 2 * chipW : 0), home.z);
   // brain
   const on = skin.uniforms.on.value, act = skin.uniforms.act.value, want = [place === "see" && !cut.shape, place === "hear" && !cut.rhythm, place === "decide" && sel < 0, place === "decide" && sel < 0];
