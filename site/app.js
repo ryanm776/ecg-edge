@@ -779,5 +779,12 @@ addEventListener("contextrestored", () => { clearTimeout(redrawing); redrawing =
   if (location.hash && performance.getEntriesByType("navigation")[0]?.type === "navigate") { land(); addEventListener("load", land, { once: true }); } addEventListener("hashchange", land);
 }
 setInterval(() => { if (!document.hidden && place !== "end") $("beats").textContent = Math.max(2, Math.round((performance.now() - born) / 60000 * 70)).toLocaleString(); }, 2000);
-{ const hid = [], cut = []; scene.traverse(o => { if (!o.visible) hid.push(o); if (o.frustumCulled) cut.push(o); }); hid.forEach(o => o.visible = true); cut.forEach(o => o.frustumCulled = false); comp ? comp.render(0) : gl.render(scene, cam); hid.forEach(o => o.visible = false); cut.forEach(o => o.frustumCulled = true); }   // draw everything once, unseen, so nothing stalls the first time it scrolls into view
-requestAnimationFrame(frame);
+async function ready() {                                             // every shader compiles at once, off the main thread, so the page answers while it waits
+  const quads = new THREE.Scene(), target = comp?.renderTarget1 ?? null, all = [];
+  if (comp) for (const m of [bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial]) quads.add(new THREE.Mesh(new THREE.PlaneGeometry(), m));
+  gl.setRenderTarget(target); all.push(gl.compileAsync(scene, cam)); if (comp) all.push(gl.compileAsync(quads, cam));
+  gl.setRenderTarget(null); if (comp) all.push(gl.compileAsync(comp.passes.at(-1).quad._mesh, cam)); await Promise.all(all);
+  const hid = [], cut = []; scene.traverse(o => { if (!o.visible) hid.push(o); if (o.frustumCulled) cut.push(o); }); hid.forEach(o => o.visible = true); cut.forEach(o => o.frustumCulled = false); comp ? comp.render(0) : gl.render(scene, cam); hid.forEach(o => o.visible = false); cut.forEach(o => o.frustumCulled = true);   // draw everything once, unseen, so nothing stalls the first time it scrolls into view
+  requestAnimationFrame(t => { last = t; frame(t); });
+}
+ready();
