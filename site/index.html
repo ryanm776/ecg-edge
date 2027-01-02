@@ -13,6 +13,7 @@
 <meta property="og:image:alt" content="A red heart sends a beat along a wire into a glass brain.">
 <meta name="twitter:card" content="summary_large_image"><meta property="og:type" content="website"><meta property="og:description" content="Scroll to follow one heartbeat from a beating heart, through signal processing, into a real neural network drawn inside a human brain.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306080e'/%3E%3Cpath d='M3 18h7l3-4 4 11 4-19 3 12h5' fill='none' stroke='%23ff4d6d' stroke-width='2.6' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>history.scrollRestoration = "manual";   // reloading starts at the top. Chrome ignores this if it is set only after the reload</script>
 <style>
 @font-face{font-family:Geist;src:url(geist-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{--ink:#f1f4f8;--body:#d3dae4;--soft:#c3ccd8;--line:#ffffff24;--shape:#45b8ff;--rhythm:#ff5078;--both:#a98bff;color-scheme:dark}
@@ -21,7 +22,7 @@ html{background:#030306}body{margin:0;color:var(--ink);font:400 17px/1.6 Geist,s
 #scene{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100lvh;display:block;touch-action:pan-y pinch-zoom;cursor:grab}
 #scene:active{cursor:grabbing}#scene.hit{cursor:pointer}
 #dim{position:fixed;inset:0;height:100lvh;background:#030306;opacity:0;pointer-events:none}
-#scrim{position:fixed;inset:0;height:100lvh;opacity:0;pointer-events:none;background:linear-gradient(90deg,#03030600 45%,#030306b8 66%,#030306d9)}
+#scrim{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;opacity:0;pointer-events:none}
 h1,h2,h3,p,figure{margin:0}
 h1{font-size:clamp(42px,6vw,96px);line-height:.96;font-weight:500;letter-spacing:-.055em;text-wrap:balance}
 h2{font-size:clamp(34px,3.4vw,50px);line-height:1.03;font-weight:500;letter-spacing:-.04em;text-wrap:balance}
@@ -77,7 +78,7 @@ body.held main{pointer-events:auto}#line span{position:absolute;right:32px;paddi
 .pin small{display:block;font-size:14px;font-weight:400;color:#c3ccd8}
 .pin::before{content:"";position:absolute;left:-15px;top:13px;width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 5px #ffffff22}
 .pin.off{opacity:0;pointer-events:none;visibility:hidden}
-.tag{position:fixed;left:0;top:0;z-index:0;font-size:15px;color:#c3ccd8;pointer-events:none;opacity:0;white-space:nowrap;text-shadow:0 0 8px #000}
+.tag{position:fixed;left:0;top:0;z-index:0;font-size:15px;color:#c3ccd8;pointer-events:none;opacity:0;transition:none;white-space:nowrap;text-shadow:0 0 8px #000}
 .ans.top::after{content:attr(data-why);position:absolute;left:0;top:100%;white-space:pre;font-size:13px;color:var(--soft)}.net{text-align:center;line-height:1.25;font-size:14px}.net b{display:block;font-weight:500}.net small{display:block;font-size:13px}.ans{text-align:left;font-size:16px;opacity:0}.ans b{opacity:.8}.ans small{font-size:15px;font-variant-numeric:tabular-nums;color:var(--soft)}.ans.top b{opacity:1;font-weight:650}.ans.top small{font-size:26px;line-height:1.05;font-weight:650;letter-spacing:-.03em;color:inherit}
 body.meeting main{opacity:0;visibility:hidden}
 #who{position:fixed;z-index:8;right:max(5vw,76px);top:50%;transform:translateY(-50%);width:min(400px,38vw);background:#0c1017f2;border-radius:22px;padding:22px;display:grid;gap:14px;color:var(--body);font-size:16px}
@@ -85,7 +86,7 @@ body.meeting main{opacity:0;visibility:hidden}
 #skip{position:fixed;z-index:8;right:22px;bottom:calc(22px + env(safe-area-inset-bottom))}
 #says{position:fixed;z-index:8;left:50%;bottom:11vh;transform:translateX(-50%);width:min(640px,88vw);text-align:center;font-size:clamp(21px,2.4vw,30px);line-height:1.25;letter-spacing:-.02em;font-weight:500;text-shadow:0 0 18px #000,0 0 8px #000;pointer-events:none}
 @media(min-width:821px) and (max-width:1240px){.ch.wide{padding-left:126px}}
-@media(min-width:821px) and (max-width:1000px){#pruned b,#bitsOut b{font-size:34px;white-space:nowrap}#scrim{background:linear-gradient(90deg,#03030600 32%,#030306c8 56%,#030306d9)}}
+@media(min-width:821px) and (max-width:1000px){#pruned b,#bitsOut b{font-size:34px;white-space:nowrap}}
 @media(max-height:500px){#end .title{background:linear-gradient(#03030600,#030306d9 30%)}}
 #flat{display:none}.flat #flat{display:block;position:fixed;z-index:9;left:16px;bottom:16px;max-width:36ch;padding:14px 18px;border-radius:16px;background:#141922;color:var(--ink);font-size:15px;line-height:1.45}.flat main button,.flat #sound{display:none}
 @media(min-width:821px){#next{padding-bottom:45vh}#test:has(>.txt>details[open]){padding-bottom:22vh}}
@@ -110,7 +111,7 @@ body.meeting main{opacity:0;visibility:hidden}
 </head>
 <body>
 <canvas id="scene" role="img" aria-label="A beating heart in space sends its ECG to a glowing brain filled with neurons. Drag sideways to look around."></canvas>
-<div id="scrim"></div><div id="dim"></div>
+<canvas id="scrim" aria-hidden="true"></canvas><div id="dim"></div>
 <div id="pins" class="hud"></div><span class="tag hud" id="tagT">time</span><span class="tag hud" id="tagF">frequency</span><span class="tag hud" id="tagW" style="color:#ff7a98;font-weight:600"></span>
 <nav id="line" class="hud" aria-label="Chapters"></nav>
 <button id="sound" class="hud" aria-pressed="false">Sound</button>

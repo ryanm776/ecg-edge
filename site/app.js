@@ -26,9 +26,9 @@ function result(b) {
 }
 
 /* ---------- scene ---------- */
-const sc = $("scene"); let gl;
+const sc = $("scene"), CPU = { willReadFrequently: true }; let gl;   // small charts are drawn without the graphics chip, whose first 2D drawing froze the page while it loaded
 try { gl = new THREE.WebGLRenderer({ canvas: sc, antialias: LITE, powerPreference: "high-performance" }); } catch (e) { document.body.classList.add("flat"); throw e; }   // without WebGL the text still reads, and a note says why nothing moves
-gl.outputColorSpace = THREE.LinearSRGBColorSpace;               // the shaders below write screen colours directly
+gl.debug.checkShaderErrors = false; gl.outputColorSpace = THREE.LinearSRGBColorSpace;               // the shaders below write screen colours directly
 let ratio = Math.min(devicePixelRatio, LITE ? 1.75 : 2);        // phones: fewer pixels and no bloom pass
 if (window.KEEP) window.GLI = gl;                                // tests only
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .8, 4000), brainAt = new THREE.Group(), brain = new THREE.Group(), heart = new THREE.Group();
@@ -180,7 +180,7 @@ function wire() {
 const WIN = D.log.findIndex(r => r.win), rows = [...document.querySelectorAll("#log details")];
 rows.forEach((d, i) => { const r = D.log[i], s = d.querySelector("summary"); d.classList.toggle("win", i === WIN); s.lastElementChild.textContent = r.text; s.firstElementChild.setAttribute("aria-label", `Average score ${mean(r.v).toFixed(3)} over ${r.v.length} runs.`); d.addEventListener("toggle", () => { drawRow(i); spotlight(); }); });
 function plot(c) {                                                  // a chart canvas with the gridlines behind it
-  const w = c.clientWidth, h = c.clientHeight, d = Math.min(2, devicePixelRatio), g = c.getContext("2d"), X = v => 12 + v / .4 * (w - 28); c.width = w * d; c.height = h * d; g.scale(d, d);
+  const w = c.clientWidth, h = c.clientHeight, d = Math.min(2, devicePixelRatio), g = c.getContext("2d", CPU), X = v => 12 + v / .4 * (w - 28); c.width = w * d; c.height = h * d; g.scale(d, d);
   const grid = to => { g.strokeStyle = LINE; for (const v of [0, .1, .2, .3, .4]) { g.beginPath(); g.moveTo(X(v), 0); g.lineTo(X(v), to); g.stroke(); } }; return [g, X, grid, w, h];
 }
 function drawRow(i) {
@@ -270,7 +270,7 @@ const ribbon = (() => {
 // Rhythm takes its own path: only the timing of each beat, to the auditory cortex
 let wireR = null, beads = [];
 const beadMat = c => new THREE.SpriteMaterial({ color: c, map: glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
-const glow = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"), r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, "#fff"); r.addColorStop(.25, "#fffa"); r.addColorStop(1, "#fff0"); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+const glow = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d", CPU), r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, "#fff"); r.addColorStop(.25, "#fffa"); r.addColorStop(1, "#fff0"); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
 dust.material.map = glow; dust.material.needsUpdate = true;
 for (let i = 0; i < 12; i++) { const s = [new THREE.Sprite(beadMat("#ffffff")), new THREE.Sprite(beadMat("#ff5078"))]; s.forEach(x => { x.visible = false; scene.add(x); }); beads.push(s); }
 
@@ -476,7 +476,7 @@ function follow() {                                                 // how far e
   $("dim").style.opacity = trip ? 0 : CH.reduce((a, c) => a + c.w * (SOFT[c.k] || 0), 0).toFixed(3);
 }
 const PINS = [["heart", "The heart", "sends the beat", "#ff8c9c", () => heart.localToWorld(v3(20, 74, 0))], ["see", "Sight", "in the visual cortex", SHAPE, () => world(at(20, -98, 34))], ["hear", "Hearing", "in the auditory cortex", RHYTHM, () => world(at(66, -8, -14))],
-  ["decide", "Decision", "in the prefrontal cortex", INK, () => world(at(26, 66, 22))], ["learn", "Learning", "how it got here", BOTH, () => world(at(10, -10, 88))]].map(([k, n, s, c, p]) => { const b = document.createElement("button"); b.className = "pin"; b.style.color = c; b.innerHTML = `${n}<small>${s}</small>`; b.onclick = () => go(k); $("pins").append(b); return { k, b, p }; });
+  ["decide", "Decision", "in the prefrontal cortex", INK, () => world(at(26, 66, 22))], ["learn", "Learning", "how it got here", BOTH, () => world(at(10, -10, 88))]].map(([k, n, s, c, p]) => { const b = document.createElement("button"); b.className = "pin off"; b.style.color = c; b.innerHTML = `${n}<small>${s}</small>`; b.onclick = () => go(k); $("pins").append(b); return { k, b, p }; });
 function enter(k) {
   const was = place; place = k; stopReplay(); unmeet(); unfold(false); shift = 0;
   if (cut.shape || cut.rhythm) { cut.shape = cut.rhythm = false; lesion("shape", true); lesion("rhythm", true); }
@@ -485,7 +485,7 @@ function enter(k) {
 }
 
 /* ---------- chapter: cleaning ---------- */
-const sheet = (c) => { const w = c.clientWidth, h = c.clientHeight, d = Math.min(2, devicePixelRatio); if (c.width !== Math.round(w * d)) { c.width = Math.round(w * d); c.height = h * d; } const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; };
+const sheet = (c) => { const w = c.clientWidth, h = c.clientHeight, d = Math.min(2, devicePixelRatio); if (c.width !== Math.round(w * d)) { c.width = Math.round(w * d); c.height = h * d; } const g = c.getContext("2d", CPU); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; };
 const stroke = (g, n, X, Y, col, w = 1.6) => { g.strokeStyle = col; g.lineWidth = w; g.lineJoin = "round"; g.beginPath(); for (let i = 0; i < n; i++) g.lineTo(X(i), Y(i)); g.stroke(); };
 const i16 = s => Float32Array.from(new Int16Array(bytes(s).buffer), v => v / 2000), RAW = i16(NOISE.raw), CLEAN = i16(NOISE.clean), rawMid = RAW.reduce((a, b) => a + b) / RAW.length;
 function drawNoise() {
@@ -555,7 +555,7 @@ $("bits").oninput = round;
 
 /* ---------- live panels ---------- */
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), LIGHT = hex("#141922"), INKc = hex(INK), SHc = hex(SHAPE);
-function heat(cv, get, dark) { const g = cv.getContext("2d"), im = g.createImageData(12, 12); for (let f = 0; f < 12; f++) for (let t = 0; t < 12; t++) { const c = mix(LIGHT, dark, Math.min(1, get(f * 12 + t))), k = ((11 - f) * 12 + t) * 4; im.data.set([...c, 255], k); } g.putImageData(im, 0, 0); }
+function heat(cv, get, dark) { const g = cv.getContext("2d", CPU), im = g.createImageData(12, 12); for (let f = 0; f < 12; f++) for (let t = 0; t < 12; t++) { const c = mix(LIGHT, dark, Math.min(1, get(f * 12 + t))), k = ((11 - f) * 12 + t) * 4; im.data.set([...c, 255], k); } g.putImageData(im, 0, 0); }
 const bars = (el, P) => { if (!el.children.length) el.innerHTML = ["N", "S", "V"].map(c => `<div class="bar" style="--c:${CLS[c]}">${NAME[c]}<span><i></i></span><b></b></div>`).join(""); [...el.children].forEach((r, i) => { r.querySelector("i").style.width = P[i] * 100 + "%"; r.querySelector("b").textContent = Math.round(P[i] * 100) + "%"; }); };
 let moving = strips[0].beats.find(b => b.label === "N" && b.at > 1500);
 function move() {
@@ -574,7 +574,7 @@ const about = i => [["Shape neuron, along time", "A filter that watches how one 
 function meet(i) {
   sel = i; wire(); tick("neuron", i); const [n, t] = about(i), s = strengths(), k = links.reduce((a, [x, y], e) => a + ((x === i || y === i) && s[e] > .1), 0), el = $("who"), focus = document.activeElement?.id; el.hidden = false; document.body.classList.add("meeting");
   el.innerHTML = `<h2 style="color:${colorOf(i)}">${n}</h2><p>Number ${i + 1} of 123. ${t}</p>${LAYER(i) < 2 ? `<figure><canvas class="map" id="cW" style="height:34px"></canvas><figcaption>Its five learned weights. Blue excites it, red inhibits it.</figcaption></figure>` : ""}<div class="bar" style="grid-template-columns:62px 1fr;--c:${colorOf(i)}">Activity<span><i id="cA"></i></span></div><p>${k ? `${k} strong connection${k > 1 ? "s" : ""}, lit in the ${unfolded ? "diagram" : "brain"}.` : "Training removed nearly all its connections, so it does very little."}</p><div class="row"><button id="cP" aria-label="Previous neuron">Back</button><button id="cN">Next neuron</button><button id="cX">Done</button></div>`;
-  if (LAYER(i) < 2) { const w = NET.layer[LAYER(i) ? "f" : "t"].w, c = $("cW"), q = [0, 1, 2, 3, 4].map(j => w[j * 8 + i % 8]), m = Math.max(...q.map(Math.abs)) || 1; c.width = 5; c.height = 1; const g = c.getContext("2d"); q.forEach((x, j) => { g.fillStyle = `rgb(${mix(hex("#141922"), x > 0 ? SHc : hex(RHYTHM), Math.abs(x) / m).map(Math.round)})`; g.fillRect(j, 0, 1, 1); }); }
+  if (LAYER(i) < 2) { const w = NET.layer[LAYER(i) ? "f" : "t"].w, c = $("cW"), q = [0, 1, 2, 3, 4].map(j => w[j * 8 + i % 8]), m = Math.max(...q.map(Math.abs)) || 1; c.width = 5; c.height = 1; const g = c.getContext("2d", CPU); q.forEach((x, j) => { g.fillStyle = `rgb(${mix(hex("#141922"), x > 0 ? SHc : hex(RHYTHM), Math.abs(x) / m).map(Math.round)})`; g.fillRect(j, 0, 1, 1); }); }
   $("cP").onclick = () => meet((i + 122) % 123); $("cN").onclick = () => meet((i + 1) % 123); $("cX").onclick = unmeet; if (focus && /^c[PN]$/.test(focus)) $(focus).focus(); live();
 }
 function unmeet() { if (sel < 0) return; const back = $("who").contains(document.activeElement); sel = -1; $("who").hidden = true; document.body.classList.remove("meeting"); if (back) $("meet").focus({ preventScroll: true }); wire(); }
@@ -663,10 +663,16 @@ class Finish extends Pass {                                         // a lens: h
   render(gl, to, from) { const u = this.quad.material.uniforms; u.a.value = from.texture; u.g.value = bloom.enabled ? 1 : 0; u.T.value = calm ? 0 : clock % 7; gl.setRenderTarget(this.renderToScreen ? null : to); this.quad.render(gl); }
 }
 const view = { yaw: 0, pitch: 0, fly: 1, p: null, t: v3(), side: 0, up: 0 }; let W = 1, H = 1, down = null;
-const comp = LITE ? null : new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), bloom = LITE ? null : new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, .55); if (comp) { comp.addPass(new RenderPass(scene, cam)); comp.addPass(bloom); bloom.separate = true; comp.addPass(new Finish()); }   // Finish adds the glow, so the 4x buffer is resolved once a frame
+const comp = LITE ? null : new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), bloom = LITE ? null : new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, .55); if (comp) { comp.addPass(new RenderPass(scene, cam)); comp.addPass(bloom); bloom.separate = true; comp.addPass(new Finish()); comp.passes[2].needsSwap = false; comp.renderTarget2.samples = 2; }   // Finish adds the glow, so the 4x buffer is resolved once a frame
 const sharp = ratio, lighter = comp ? [() => samples(2), () => ratio = Math.min(ratio, 1), () => bloom.enabled = false, () => { samples(0); ratio *= .75; }] : [() => ratio = Math.max(1, ratio * .8), () => ratio = 1];   // what a slow machine gives up, in order
-function samples(n) { for (const t of [comp.renderTarget1, comp.renderTarget2]) { t.dispose(); t.samples = n; } }
-function size() { W = sc.clientWidth; H = sc.clientHeight; gl.setPixelRatio(ratio); gl.setSize(W, H, false); if (comp) { comp.setPixelRatio(ratio); comp.setSize(W, H); for (const t of [comp.renderTarget1, comp.renderTarget2]) gl.properties.get(t).__ignoreDepthValues = true; } cam.aspect = W / H; ribbon.material.uniforms.asp.value = W / H; layout(); measure(); drawLog(); drawNoise(); drawFocal(); if (place === "wave") drawSlice(); }
+function samples(n) { for (const [t, most] of [[comp.renderTarget1, 4], [comp.renderTarget2, 2]]) { t.dispose(); t.samples = Math.min(n, most); } }
+const soft = () => Math.min(ratio, Math.max(1, ratio * .7));           // sharpness while the page moves, when nobody can see the difference. The scene goes to renderTarget1 at rest and renderTarget2 in motion
+function shade() {                                                   // darkens the scene behind the text. A CSS gradient froze the page for 0.2 s when it first faded in. Full size, because a stretched one shows stripes
+  if (small()) return; const c = $("scrim"), w = Math.round(c.clientWidth * devicePixelRatio), h = Math.round(c.clientHeight * devicePixelRatio); if (c.width === w && c.height === h) return; c.width = w; c.height = h;
+  const g = c.getContext("2d", CPU), f = g.createLinearGradient(0, 0, w, 0), [from, to, mid] = W > 1000 ? [.45, .66, "b8"] : [.32, .56, "c8"];
+  f.addColorStop(from, "#03030600"); f.addColorStop(to, "#030306" + mid); f.addColorStop(1, "#030306d9"); g.fillStyle = f; g.fillRect(0, 0, w, h);
+}
+function size() { W = sc.clientWidth; H = sc.clientHeight; shade(); gl.setPixelRatio(ratio); gl.setSize(W, H, false); if (comp) { comp.setPixelRatio(ratio); comp.setSize(W, H); comp.renderTarget2.setSize(W * soft(), H * soft()); for (const t of [comp.renderTarget1, comp.renderTarget2]) gl.properties.get(t).__ignoreDepthValues = true; } cam.aspect = W / H; ribbon.material.uniforms.asp.value = W / H; layout(); measure(); drawLog(); drawNoise(); drawFocal(); if (place === "wave") drawSlice(); }
 const A = v3(), UP = v3(0, 1, 0), A2 = v3(), T2 = v3();
 function shot(c, eye, to) {                                          // where the camera stands in one chapter
   const k = c.k, p = clamp((S - c.top) / Math.max(1, c.h - VH * .6), 0, 1), sway = calm || down ? 0 : Math.sin(clock / 4.5) * .05;
@@ -750,7 +756,7 @@ function frame(now) {
   g.position.needsUpdate = g.other.needsUpdate = g.k.needsUpdate = true;
   beads.forEach(([a, b], i) => { const f = flying[i], u = f ? (count - f.at) / BUF : -1; a.visible = u > .01 && gone < .5; b.visible = u > .6 && !cut.rhythm && place !== "wave" && place !== "see" && place !== "clean" && gone < .5; if (a.visible) { road.getPointAt(Math.min(1, u), a.position); a.position.y += up * .5; a.scale.setScalar(trip ? 5 : place === "trip" || place === "clean" ? 7 : f.mine ? 30 : 17); a.material.opacity = cut.shape ? .15 : .6; } if (b.visible) { wireR.path.getPointAt((u - .6) / .4, b.position); b.scale.setScalar(trip ? 6 : 15); } });
   wireR.visible = !cut.rhythm && gone < .9; const quiet = 1 - gone - w("wave") - w("see") - w("clean"); wireR.material.opacity = .75 * Math.max(0, quiet); ribbon.material.uniforms.on.value = 1 - gone; ribbon.visible = gone < .98;
-  heart.visible = gone < .98 && seen(hearth, 105); brainAt.visible = seen(home, 115); heart.scale.setScalar(1.12 * (1 - gone)); blood.visible = body; dust.rotation.y = clock * .004;
+  heart.scale.setScalar(1.12 * (1 - gone)); blood.visible = body; dust.rotation.y = clock * .004;
   if (body) { drops.forEach((d, i) => { d.a += d.v * dt * (1 + 2.5 * fl.vent.value); Q.setFromAxisAngle(d.ax, dt * .4); d.q.premultiply(Q); A.set(hearth.x + Math.cos(d.a) * d.r, hearth.y + d.y + Math.sin(d.a * 2) * 12, Math.sin(d.a) * d.r); blood.setMatrixAt(i, M4.compose(A, d.q, S3.setScalar(d.s * (1 - W8.wave) * clamp((A.distanceTo(home) - 95) / 40, 0, 1) * clamp((A.distanceTo(cam.position) - 60) / 80, 0, 1) * clear(A)))); }); blood.instanceMatrix.needsUpdate = true; }
   morph(dt); const pool = room.material.uniforms; pool.T.value = calm ? 0 : clock; pool.a.value.set(hearth.x, 1 - gone, hearth.z); pool.b.value.set(home.x, 1, home.z); pool.s.value.set(stage.x, w("test"), stage.z);
   chip.visible = chipW > .02; chip.scale.setScalar(Math.max(.01, chipW)); copper.uniforms.on.value = chipW; copper.uniforms.s.value = calm ? .3 : clock * .3; brainAt.scale.setScalar(1 - .5 * chipW); brainAt.position.set(home.x, home.y + 12 * chipW + (chipW ? Math.sin(clock * 1.2) * 2 * chipW : 0), home.z);
@@ -758,14 +764,14 @@ function frame(now) {
   const on = skin.uniforms.on.value, act = skin.uniforms.act.value, want = [place === "see" && !cut.shape, place === "hear" && !cut.rhythm, place === "decide" && sel < 0, place === "decide" && sel < 0];
   on.set(...want.map((w, i) => on.getComponent(i) + (+w - on.getComponent(i)) * e)); skin.uniforms.fade.value += ((trip?.phase === 1 ? .24 : sel >= 0 ? .7 : 1.1) * (1 - ease(clamp(mo * 2, 0, 1))) - skin.uniforms.fade.value) * e;
   act.set(cut.shape ? 0 : flare(0) * .8, cut.rhythm ? 0 : flare(48) * .8, flare(56) * .55, flare(120) * .6);
-  const inside = trip?.phase === 1; fibre.uniforms.dim.value += ((inside ? .45 : chipW > .5 ? .55 : place === "home" || sel >= 0 ? 1 : .95 + (1.15 - .95) * mo) * (learning() ? Math.min(1, 700 / drawn) ** (2.6 - mo) : 1) - fibre.uniforms.dim.value) * (learning() && drawn > 1500 ? 1 : unfolded ? 1 - Math.exp(-dt * 12) : e); halo.material.uniforms.px.value = H * ratio * (inside ? .35 : LITE ? 1.9 : 1.6) * (1 - .6 * chipW); if (bloom) bloom.strength += ((inside ? .14 : .3) - bloom.strength) * e;
-  fibre.uniforms.now.value = since; fibre.uniforms.px.value = .62 / H; drawCells(); steer(dt); scene.updateMatrixWorld(); cam.updateMatrixWorld();
+  const inside = trip?.phase === 1; fibre.uniforms.dim.value += ((inside ? .45 : chipW > .5 ? .55 : place === "home" || sel >= 0 ? 1 : .95 + (1.15 - .95) * mo) * (learning() ? Math.min(1, 700 / drawn) ** (2.6 - mo) : 1) - fibre.uniforms.dim.value) * (learning() && drawn > 1500 ? 1 : unfolded ? 1 - Math.exp(-dt * 12) : e); const moving = comp && now - moved < 400; if (comp) comp.readBuffer = moving ? comp.renderTarget2 : comp.renderTarget1; halo.material.uniforms.px.value = H * (moving ? soft() : ratio) * (inside ? .35 : LITE ? 1.9 : 1.6) * (1 - .6 * chipW); if (bloom) bloom.strength += ((inside ? .14 : .3) - bloom.strength) * e;
+  fibre.uniforms.now.value = since; fibre.uniforms.px.value = .62 / H; drawCells(); steer(dt); scene.updateMatrixWorld(); cam.updateMatrixWorld(); heart.visible = gone < .98 && seen(hearth, 105); brainAt.visible = seen(home, 115);   // after the camera moves, or the first frame has no heart
   comp ? comp.render(dt) : gl.render(scene, cam);
   // labels
   label();
   const open = !trip && place === "home" && S > VH * (small() ? 1 : .55);
   for (const { k, b, p } of PINS) { const [x, y, z] = screen(p()), show = open && z < 1 && !(k === "learn" && !R); b.classList.toggle("off", !show); if (show) { const left = k === "see" && !layoutTall, w = b.offsetWidth; b.style.transform = `translate(${clamp(left ? x - w * .4 : x + 14, 18, W - w - 40)}px,${clamp(y - (left ? 62 : 34), 60, H - 170)}px)`; } }
-  for (const [c, F] of Object.entries(forms)) for (const [id, p, shift = ""] of F.tags) { const s = $(id).style, o = Math.max(0, (w(c) - F.named) / (1 - F.named)); s.opacity = o; if (o) { const [x, y] = screen(p.clone().add(F.o)); if (!small() && x + (shift ? 0 : $(id).offsetWidth) > CH.find(h => h.k === c).x - 8) s.opacity = 0; s.transform = `translate(${shift ? Math.max(x, $(id).offsetWidth + 10) : x}px,${y}px) ${shift}`; } }
+  for (const [c, F] of Object.entries(forms)) for (const [id, p, shift = ""] of F.tags) { const s = $(id).style, near = trip ? 0 : 1 - Math.abs(flow - CH.findIndex(h => h.k === c)), o = Math.max(0, (near - F.named) / (1 - F.named)); s.opacity = o; if (o) { const [x, y] = screen(p.clone().add(F.o)); if (!small() && x + (shift ? 0 : $(id).offsetWidth) > CH.find(h => h.k === c).x - 8) s.opacity = 0; s.transform = `translate(${shift ? Math.max(x, $(id).offsetWidth + 10) : x}px,${y}px) ${shift}`; } }
 }
 $("line").children[0].setAttribute("aria-current", true); lesion("shape", true); lesion("rhythm", true); if (R) setEpoch(R.epochs);
 // turning a phone or resizing the window keeps the reader in the same chapter
@@ -774,7 +780,7 @@ drawSlice(); move(); bars($("probs"), out.P); showBits(8, "…");   // filled fr
 const redraw = () => { drawLog(); drawNoise(); drawFocal(); if (place === "wave") drawSlice(); }; let redrawing;
 document.fonts?.ready.then(redraw);
 addEventListener("contextrestored", () => { clearTimeout(redrawing); redrawing = setTimeout(redraw, 50); }, true);   // a graphics reset blanks the flat charts, and the browser does not repaint them
-{ // a link such as /#test lands where the chapter can be read. Going back or reloading keeps the reader's own place.
+{ // a link such as /#test lands where the chapter can be read. Reloading starts at the top (`scrollRestoration` in index.html).
   const land = () => { measure(); go(location.hash.slice(1), true); };
   if (location.hash && performance.getEntriesByType("navigation")[0]?.type === "navigate") { land(); addEventListener("load", land, { once: true }); } addEventListener("hashchange", land);
 }
