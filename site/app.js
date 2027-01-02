@@ -471,7 +471,7 @@ function follow() {                                                 // how far e
   CH.forEach((c, i) => { W8[c.k] = c.w = c.f * (1 - (CH[i + 1]?.f ?? 0)); });
   const k = CH[now].k; if (k !== place && !trip) { enter(k); arrive(now); } dial();
   $("line").style.setProperty("--p", S / Math.max(1, document.documentElement.scrollHeight - innerHeight));
-  $("sound").classList.toggle("away", small() && (k === "home" ? S > VH * .45 && S < VH : k !== "end"));   // on a phone, it steps aside while the opening text passes
+  $("sound").classList.toggle("away", small() && (k === "home" ? S > VH * .45 : k !== "end"));   // on a phone, it shows only on the opening view and beside "Ride a beat", because in between it would cover the text
   $("scrim").style.opacity = trip || small() ? 0 : CH.reduce((a, c) => a + (SIDE.has(c.k) ? c.w : 0), 0).toFixed(3);
   $("dim").style.opacity = trip ? 0 : CH.reduce((a, c) => a + c.w * (SOFT[c.k] || 0), 0).toFixed(3);
 }
@@ -582,12 +582,20 @@ function unmeet() { if (sel < 0) return; const back = $("who").contains(document
 /* ---------- sound, made on the spot ---------- */
 // Every sound answers something the visitor did. Beats that pass on their own are silent.
 const LOUD = LITE ? 1.5 : .7;                                       // phone speakers are quiet
-let au = null, master, loud = false, woke = 0, clicked = 0;
+let au = null, master, loud = false, stale = false, woke = 0, clicked = 0;
 const pitch = i => 196 * 2 ** ([0, 2, 4, 7, 9][i % 5] / 12 + Math.floor(i / 5));   // a five-note scale, so any two notes agree
 function wake(e) {                                                   // browsers allow sound only after a click, tap or key press, not after a scroll
-  if (!loud || !e.isTrusted || e.key === "Escape" || au?.state === "running") return; woke = performance.now();
-  try { if (!au) { au = new AudioContext(); master = au.createGain(); master.gain.value = LOUD; master.connect(au.destination); } au.resume().catch(() => { }); } catch { }
+  if (!loud || !e.isTrusted || e.key === "Escape" || (au?.state === "running" && !stale)) return; woke = performance.now();
+  try { if (!au || stale) tune(); else au.resume().catch(() => { }); } catch { }
 }
+function tune() {
+  au?.close().catch(() => { }); const me = au = new AudioContext(); master = au.createGain(); master.gain.value = LOUD; master.connect(au.destination); au.resume().then(() => { if (me === au) stale = false; }).catch(() => { });
+}
+document.addEventListener("visibilitychange", () => {                // an iPhone stops the sound of a tab left behind, and may still call it running. Its clock tells the truth
+  if (!au) return; if (document.hidden) { stale = true; au.suspend().catch(() => { }); return; } if (!loud) return;
+  const me = au, t = au.currentTime; au.resume().catch(() => { });
+  setTimeout(() => { if (me !== au || document.hidden) return; if (au.state === "running" && au.currentTime > t) stale = false; else tune(); }, 400);
+});
 for (const e of ["pointerup", "click", "keydown"]) addEventListener(e, wake, { capture: true, passive: true });
 $("sound").onclick = e => { loud = !loud; $("sound").setAttribute("aria-pressed", loud); if (navigator.audioSession) navigator.audioSession.type = loud ? "playback" : "auto"; wake(e);   // without this, an iPhone on silent mutes the page
   if (au) master.gain.setTargetAtTime(loud ? LOUD : 0, au.currentTime, .02); tick("neuron", 4); };
